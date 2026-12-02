@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YOLO Label Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #111a2e;
+      --panel-soft: #17233b;
+      --line: #25334e;
+      --text: #e7edf7;
+      --muted: #91a0b8;
+      --accent: #6de0bd;
+      --accent-dark: #143b38;
+      --danger: #ff6b79;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 "Segoe UI", sans-serif;
+    }
+
+    button, select, input { font: inherit; }
+    button {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 9px 12px;
+      color: var(--text);
+      background: var(--panel-soft);
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: .48; cursor: not-allowed; }
+    button.primary { color: #071510; border-color: var(--accent); background: var(--accent); font-weight: 700; }
+    button.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+
+    .app { display: flex; flex-direction: column; height: 100%; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 66px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      background: #0e1628;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      border: 1px solid #347e70;
+      border-radius: 11px;
+      color: var(--accent);
+      background: var(--accent-dark);
+      font-weight: 800;
+    }
+    h1 { margin: 0; font-size: 16px; }
+    .subtitle { color: var(--muted); font-size: 12px; }
+    .header-meta { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
+    .status-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); }
+
+    .workspace { display: flex; flex: 1; min-height: 0; }
+    aside {
+      display: flex;
+      flex: 0 0 270px;
+      flex-direction: column;
+      min-height: 0;
+      padding: 16px 12px;
+      border-right: 1px solid var(--line);
+      background: var(--panel);
+    }
+    .section-title {
+      margin: 0 8px 10px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .09em;
+      text-transform: uppercase;
+    }
+    .class-list { display: grid; gap: 6px; margin-bottom: 20px; }
+    .class-choice {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+    }
+    .class-choice.active { border-color: var(--accent); background: var(--accent-dark); }
+    .class-swatch { width: 11px; height: 11px; border: 2px solid currentColor; border-radius: 3px; }
+    .class-key { margin-left: auto; color: var(--muted); font-size: 11px; }
+    .image-list { display: grid; gap: 4px; overflow: auto; padding-right: 3px; }
+    .image-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 8px;
+      overflow: hidden;
+      border-color: transparent;
+      background: transparent;
+      text-align: left;
+    }
+    .image-item.active { border-color: #347e70; background: var(--panel-soft); }
+    .image-item span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .check { width: 15px; color: var(--accent); text-align: center; }
+    .sidebar-note { margin: auto 8px 0; padding-top: 16px; color: var(--muted); font-size: 11px; }
+
+    main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 58px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .toolbar-group { display: flex; align-items: center; gap: 8px; }
+    .image-title { max-width: 36vw; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+    .model-state { color: var(--muted); font-size: 12px; }
+    .model-state.ready { color: var(--accent); }
+    .confidence { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+    .confidence input { width: 88px; accent-color: var(--accent); }
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      padding: 12px;
+      background-color: #0b1020;
+      background-image: radial-gradient(#1b2940 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+    canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+    .empty-state {
+      position: absolute;
+      inset: 12px;
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      text-align: center;
+      pointer-events: none;
+    }
+    .empty-state[hidden] { display: none; }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 49px;
+      padding: 8px 16px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .footer-actions { display: flex; gap: 8px; }
+    .toast { position: fixed; right: 18px; bottom: 64px; z-index: 5; max-width: min(460px, calc(100vw - 36px)); padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: #17233b; box-shadow: 0 12px 36px #0008; }
+    .toast.error { border-color: #783846; color: #ffc0c6; }
+
+    @media (max-width: 760px) {
+      aside { flex-basis: 190px; }
+      header { padding-inline: 12px; }
+      .toolbar { align-items: flex-start; flex-direction: column; }
+      .toolbar-group { flex-wrap: wrap; }
+      .header-meta { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <div class="brand-mark">YO</div>
+        <div>
+          <h1>YOLO Label Studio</h1>
+          <div class="subtitle">Cong cu tao bounding box cho YOLOv8</div>
+        </div>
+      </div>
+      <div class="header-meta"><span><i class="status-dot"></i>Chay cuc bo tren may cua ban</span><span id="image-count">Dang tai...</span></div>
+    </header>
+
+    <div class="workspace">
+      <aside>
+        <h2 class="section-title">Chon lop</h2>
+        <div id="class-list" class="class-list"></div>
+        <h2 class="section-title">Danh sach anh</h2>
+        <div id="image-list" class="image-list"></div>
+        <p class="sidebar-note">Nhan 1-9 de chon lop. Keo chuot len anh de ve box; keo box de di chuyen, keo goc duoi-phai de doi kich thuoc.</p>
+      </aside>
+
+      <main>
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <button id="previous" title="Anh truoc (mui ten trai)">&larr;</button>
+            <button id="next" title="Anh tiep (mui ten phai)">&rarr;</button>
+            <span id="image-title" class="image-title">Chua chon anh</span>
+          </div>
+          <div class="toolbar-group">
+            <label class="confidence" title="Nguong confidence cho YOLO">
+              Nguong
+              <input id="confidence" type="range" min="5" max="95" value="25">
+              <span id="confidence-value">0.25</span>
+            </label>
+            <button id="auto-detect" disabled>Tu nhan dien</button>
+            <button id="save" class="primary">Luu nhan</button>
+            <button id="create-yaml" disabled>Tao data.yaml</button>
+          </div>
+        </div>
+
+        <div id="stage" class="stage">
+          <canvas id="canvas"></canvas>
+          <div id="empty-state" class="empty-state">Dang tai du lieu anh...</div>
+        </div>
+
+        <div class="footer">
+          <span id="status">Nhan duoc luu thanh file YOLO .txt</span>
+          <div class="footer-actions">
+            <button id="delete-box" class="danger">Xoa box dang chon</button>
+            <button id="undo">Hoan tac box moi</button>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script>
+    const palette = ["#54d6b2", "#ffba62", "#7fa7ff", "#ff7f9b", "#d39aff", "#f3df63", "#6edbe8", "#ff916e", "#a9df75"];
+    const state = {
+      classes: [],
+      images: [],
+      index: -1,
+      image: null,
+      boxes: [],
+      selected: -1,
+      activeClass: 0,
+      dirty: false,
+      objectUrl: null,
+      view: { scale: 1, x: 0, y: 0, width: 0, height: 0 },
+      action: null,
+      draft: null,
+      saveTimer: null
+    };
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const $ = (id) => document.getElementById(id);
+
+    function toast(message, error = false) {
+      const el = $("toast");
+      el.textContent = message;
+      el.classList.toggle("error", error);
+      el.hidden = false;
+      clearTimeout(toast.timer);
+      toast.timer = setTimeout(() => { el.hidden = true; }, 3200);
+    }
+
+    async function requestJson(url, options = {}) {
+      const response = await fetch(url, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Loi HTTP ${response.status}`);
+      return data;
+    }
+
+    function imageUrl(path) {
+      return `/api/image?path=${encodeURIComponent(path)}`;
+    }
+
+    function labelUrl(path) {
+      return `/api/labels?path=${encodeURIComponent(path)}`;
+    }
+
+    function renderClasses() {
+      const list = $("class-list");
+      list.replaceChildren();
+      state.classes.forEach((name, id) => {
+        const button = document.createElement("button");
+        button.className = `class-choice${id === state.activeClass ? " active" : ""}`;
+        button.innerHTML = `<span class="class-swatch" style="color:${palette[id % palette.length]}"></span>`;
+        const label = document.createElement("span");
+        label.textContent = name;
+        const key = document.createElement("span");
+        key.className = "class-key";
+        key.textContent = id < 9 ? id + 1 : "";
+        button.append(label, key);
+        button.addEventListener("click", () => selectClass(id));
+        list.append(button);
+      });
+    }
+
+    function renderImages() {
+      const list = $("image-list");
+      list.replaceChildren();
+      state.images.forEach((item, index) => {
+        const button = document.createElement("button");
+        button.className = `image-item${index === state.index ? " active" : ""}`;
+        const check = document.createElement("span");
+        check.className = "check";
+        check.textContent = item.saved ? "\u2713" : "";
+        const name = document.createElement("span");
+        name.textContent = item.name;
+        name.title = item.path;
+        button.append(check, name);
+        button.addEventListener("click", () => openImage(index));
+        list.append(button);
+      });
+      $("image-count").textContent = `${state.images.length} anh`;
+    }
+
+    function selectClass(id) {
+      state.activeClass = id;
+      renderClasses();
+    }
+
+    function fitCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.round(rect.width * dpr));
+      canvas.height = Math.max(1, Math.round(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw();
+    }
+
+    function draw() {
+      const rect = canvas.getBoundingClientRect();
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      if (!state.image) return;
+      const scale = Math.min(rect.width / state.image.width, rect.height / state.image.height);
+      const width = state.image.width * scale;
+      const height = state.image.height * scale;
+      const x = (rect.width - width) / 2;
+      const y = (rect.height - height) / 2;
+      state.view = { scale, x, y, width, height };
+      ctx.drawImage(state.image, x, y, width, height);
+
+      state.boxes.forEach((box, index) => {
+        const left = x + (box.x_center - box.width / 2) * width;
+        const top = y + (box.y_center - box.height / 2) * height;
+        const boxWidth = box.width * width;
+        const boxHeight = box.height * height;
+        const color = palette[box.class_id % palette.length];
+        ctx.lineWidth = index === state.selected ? 3 : 2;
+        ctx.strokeStyle = color;
+        ctx.strokeRect(left, top, boxWidth, boxHeight);
+        ctx.fillStyle = color;
+        ctx.font = "600 12px Segoe UI, sans-serif";
+        const label = `${state.classes[box.class_id]}  ${index + 1}`;
+        const textWidth = ctx.measureText(label).width + 12;
+        ctx.fillRect(left, Math.max(0, top - 23), textWidth, 22);
+        ctx.fillStyle = "#071510";
+        ctx.fillText(label, left + 6, Math.max(15, top - 8));
+        if (index === state.selected) {
+          ctx.fillStyle = color;
+          ctx.fillRect(left + boxWidth - 8, top + boxHeight - 8, 12, 12);
+        }
+      });
+
+      if (state.draft) {
+        const left = x + Math.min(state.draft.x1, state.draft.x2) * width;
+        const top = y + Math.min(state.draft.y1, state.draft.y2) * height;
+        const boxWidth = Math.abs(state.draft.x2 - state.draft.x1) * width;
+        const boxHeight = Math.abs(state.draft.y2 - state.draft.y1) * height;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(left, top, boxWidth, boxHeight);
+        ctx.setLineDash([]);
+      }
+    }
+
+    function pointOnImage(event) {
+      const rect = canvas.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const view = state.view;
+      if (!state.image || x < view.x || y < view.y || x > view.x + view.width || y > view.y + view.height) return null;
+      return { x: (x - view.x) / view.width, y: (y - view.y) / view.height, screenX: x, screenY: y };
+    }
+
+    function boxAt(point) {
+      for (let i = state.boxes.length - 1; i >= 0; i--) {
+        const box = state.boxes[i];
+        if (point.x >= box.x_center - box.width / 2 && point.x <= box.x_center + box.width / 2 &&
+            point.y >= box.y_center - box.height / 2 && point.y <= box.y_center + box.height / 2) return i;
+      }
+      return -1;
+    }
+
+    function markDirty() {
+      state.dirty = true;
+      updateStatus();
+      clearTimeout(state.saveTimer);
+      state.saveTimer = setTimeout(() => saveLabels(false), 700);
+    }
+
+    function updateStatus(message) {
+      if (message) {
+        $("status").textContent = message;
+      } else if (state.dirty) {
+        $("status").textContent = `${state.boxes.length} box · chua luu`;
+      } else if (state.index >= 0 && state.images[state.index].saved) {
+        $("status").textContent = `${state.boxes.length} box · da luu`;
+      } else {
+        $("status").textContent = `${state.boxes.length} box · chua co file nhan`;
+      }
+      $("delete-box").disabled = state.selected < 0;
+      $("undo").disabled = state.boxes.length === 0;
+      $("save").disabled = state.index < 0;
+    }
+
+    async function saveLabels(showMessage = true) {
+      clearTimeout(state.saveTimer);
+      if (state.index < 0 || !state.dirty) return true;
+      try {
+        const item = state.images[state.index];
+        await requestJson("/api/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: item.path, boxes: state.boxes })
+        });
+        state.dirty = false;
+        item.saved = true;
+        renderImages();
+        updateStatus();
+        if (showMessage) toast("Da luu nhan YOLO.");
+        return true;
+      } catch (error) {
+        updateStatus("Luu that bai - " + error.message);
+        toast(error.message, true);
+        return false;
+      }
+    }
+
+    async function openImage(index) {
+      if (index < 0 || index >= state.images.length) return;
+      if (state.index >= 0 && !await saveLabels(false)) return;
+      state.index = index;
+      state.boxes = [];
+      state.selected = -1;
+      state.dirty = false;
+      const item = state.images[index];
+      $("image-title").textContent = item.path;
+      $("empty-state").hidden = false;
+      $("empty-state").textContent = "Dang tai anh...";
+      try {
+        const [imageResponse, labels] = await Promise.all([
+          fetch(imageUrl(item.path)),
+          requestJson(labelUrl(item.path))
+        ]);
+        if (!imageResponse.ok) throw new Error("Khong tai duoc anh.");
+        const image = new Image();
+        if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+        state.objectUrl = URL.createObjectURL(await imageResponse.blob());
+        image.src = state.objectUrl;
+        await image.decode();
+        state.image = image;
+        state.boxes = labels.boxes;
+        item.saved = labels.saved;
+        $("empty-state").hidden = true;
+        renderImages();
+        fitCanvas();
+        updateStatus();
+      } catch (error) {
+        state.image = null;
+        $("empty-state").textContent = error.message;
+        $("empty-state").hidden = false;
+        updateStatus("Khong mo duoc anh/nhan.");
+        toast(error.message, true);
+      }
+    }
+
+    function constrainBox(box) {
+      box.width = Math.min(Math.max(box.width, 0.002), 1);
+      box.height = Math.min(Math.max(box.height, 0.002), 1);
+      box.x_center = Math.min(Math.max(box.x_center, box.width / 2), 1 - box.width / 2);
+      box.y_center = Math.min(Math.max(box.y_center, box.height / 2), 1 - box.height / 2);
+    }
+
+    canvas.addEventListener("pointerdown", (event) => {
+      const point = pointOnImage(event);
+      if (!point) return;
+      canvas.setPointerCapture(event.pointerId);
+      const hit = boxAt(point);
+      if (hit >= 0) {
+        state.selected = hit;
+        const box = state.boxes[hit];
+        const atHandle = Math.abs(point.x - (box.x_center + box.width / 2)) < 0.025 &&
+                         Math.abs(point.y - (box.y_center + box.height / 2)) < 0.025;
+        state.action = atHandle ? "resize" : "move";
+        state.actionStart = { point, original: { ...box } };
+      } else {
+        state.selected = -1;
+        state.action = "draw";
+        state.draft = { x1: point.x, y1: point.y, x2: point.x, y2: point.y };
+      }
+      draw();
+      updateStatus();
+    });
+
+    canvas.addEventListener("pointermove", (event) => {
+      if (!state.action) return;
+      const point = pointOnImage(event);
+      if (!point) return;
+      if (state.action === "draw") {
+        state.draft.x2 = point.x;
+        state.draft.y2 = point.y;
+      } else if (state.action === "move") {
+        const { original, point: start } = state.actionStart;
+        const box = state.boxes[state.selected];
+        box.x_center = original.x_center + point.x - start.x;
+        box.y_center = original.y_center + point.y - start.y;
+        constrainBox(box);
+      } else if (state.action === "resize") {
+        const { original } = state.actionStart;
+        const box = state.boxes[state.selected];
+        const left = original.x_center - original.width / 2;
+        const top = original.y_center - original.height / 2;
+        box.width = Math.abs(point.x - left);
+        box.height = Math.abs(point.y - top);
+        box.x_center = left + box.width / 2;
+        box.y_center = top + box.height / 2;
+        constrainBox(box);
+      }
+      draw();
+    });
+
+    canvas.addEventListener("pointerup", () => {
+      if (!state.action) return;
+      if (state.action === "draw" && state.draft) {
+        const draft = state.draft;
+        const width = Math.abs(draft.x2 - draft.x1);
+        const height = Math.abs(draft.y2 - draft.y1);
+        if (width > 0.002 && height > 0.002) {
+          state.boxes.push({
+            class_id: state.activeClass,
+            x_center: (draft.x1 + draft.x2) / 2,
+            y_center: (draft.y1 + draft.y2) / 2,
+            width,
+            height
+          });
+          state.selected = state.boxes.length - 1;
+          markDirty();
+        }
+      } else if (state.action === "move" || state.action === "resize") {
+        markDirty();
+      }
+      state.action = null;
+      state.draft = null;
+      draw();
+      updateStatus();
+    });
+
+    async function runDetection() {
+      if (state.index < 0) return;
+      if (state.boxes.length && !confirm("Tu nhan dien se thay the cac box dang co tren anh nay. Tiep tuc?")) return;
+      $("auto-detect").disabled = true;
+      $("auto-detect").textContent = "Dang nhan dien...";
+      try {
+        const result = await requestJson("/api/predict", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            path: state.images[state.index].path,
+            confidence: Number($("confidence").value) / 100
+          })
+        });
+        state.boxes = result.boxes;
+        state.selected = -1;
+        state.dirty = true;
+        draw();
+        const saved = await saveLabels(false);
+        if (saved) {
+          toast(`Phat hien ${result.boxes.length} box. Hay kiem tra va chinh sua nhan.`);
+        } else {
+          toast("Da nhan dien nhung chua luu duoc. Hay bam Luu nhan.", true);
+        }
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        $("auto-detect").disabled = false;
+        $("auto-detect").textContent = "Tu nhan dien";
+      }
+    }
+
+    $("previous").addEventListener("click", () => openImage(state.index - 1));
+    $("next").addEventListener("click", () => openImage(state.index + 1));
+    $("save").addEventListener("click", () => saveLabels(true));
+    $("auto-detect").addEventListener("click", runDetection);
+    $("create-yaml").addEventListener("click", async () => {
+      try {
+        const result = await requestJson("/api/create-data-yaml", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}"
+        });
+        toast(`Da tao data.yaml: ${result.path}`);
+        $("create-yaml").disabled = true;
+        $("create-yaml").textContent = "Da co data.yaml";
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+    $("delete-box").addEventListener("click", () => {
+      if (state.selected < 0) return;
+      state.boxes.splice(state.selected, 1);
+      state.selected = -1;
+      markDirty();
+      draw();
+      updateStatus();
+    });
+    $("undo").addEventListener("click", () => {
+      if (!state.boxes.length) return;
+      state.boxes.pop();
+      state.selected = -1;
+      markDirty();
+      draw();
+      updateStatus();
+    });
+    $("confidence").addEventListener("input", (event) => {
+      $("confidence-value").textContent = (Number(event.target.value) / 100).toFixed(2);
+    });
+    window.addEventListener("resize", fitCanvas);
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowLeft") openImage(state.index - 1);
+      else if (event.key === "ArrowRight") openImage(state.index + 1);
+      else if (event.key === "Delete" && state.selected >= 0) $("delete-box").click();
+      else if (event.ctrlKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveLabels(true);
+      } else if (/^[1-9]$/.test(event.key)) {
+        const id = Number(event.key) - 1;
+        if (id < state.classes.length) selectClass(id);
+      }
+    });
+
+    async function start() {
+      try {
+        const [config, images] = await Promise.all([
+          requestJson("/api/config"),
+          requestJson("/api/images")
+        ]);
+        state.classes = config.classes;
+        state.images = images;
+        renderClasses();
+        renderImages();
+        $("auto-detect").disabled = !config.model_available;
+        $("auto-detect").title = config.model_available
+          ? "Chay model YOLO va tao nhan tu dong"
+          : "Can khoi dong server voi --model best.pt";
+        $("create-yaml").disabled = !config.yaml_available || config.yaml_exists;
+        if (config.yaml_exists) $("create-yaml").textContent = "Da co data.yaml";
+        else if (!config.yaml_available) $("create-yaml").title = "Can cau truc images/train, images/val va labels/train, labels/val";
+        $("empty-state").textContent = images.length
+          ? "Chon anh o danh sach ben trai de bat dau gan nhan."
+          : "Khong tim thay anh trong thu muc da chon.";
+        updateStatus(config.model_available
+          ? "Model YOLO san sang · kiem tra nhan truoc khi train."
+          : "Nhan tay san sang · tu nhan dien can model YOLO best.pt.");
+        if (images.length) await openImage(0);
+      } catch (error) {
+        $("empty-state").textContent = error.message;
+        toast(error.message, true);
+      }
+    }
+    start();
+  </script>
+</body>
+</html>
