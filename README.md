@@ -18,3 +18,11 @@ cd "C:\Users\ASUS VIVOBOOK\Downloads\phan loai rac\backend"
 pip install -r requirements.txt
 $env:DB_PASS = "mật_khẩu_MySQL_của_bạn"
 uvicorn main:app --reload
+
+## HMI MQTT cho ESP32
+
+Trang chủ `http://localhost:8000/` là HMI theo dõi 4 ngăn, 9 cảm biến, opto và chế độ vận hành. Mở nút ⚙ để cấu hình broker MQTT over WebSocket. ESP32 và HMI cần dùng cùng broker và topic gốc; payload/trạng thái được mô tả tại [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
+
+Sketch mẫu ESP32 nằm ở `firmware/esp32_mqtt_hmi.ino` (cần PubSubClient, ArduinoJson 6.x và ESP32Servo). Điền Wi-Fi/broker, kiểm tra mức logic cảm biến và chỉnh góc servo theo cơ cấu trước khi nạp.
+
+> Lưu ý phần cứng: GPIO34 trên ESP32 thường chỉ là ngõ vào, không điều khiển được relay. HMI khóa điều khiển băng chuyền cho đến khi chân relay được đổi sang GPIO xuất phù hợp.

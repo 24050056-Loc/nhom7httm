@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phân loại rác - Nhóm 7</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--tx:#1d2b24;--mu:#6b7a72;--g:#2e7d4f;--y:#e0a100;--r:#c62828;--bd:#dde4e0}
+@media(prefers-color-scheme:dark){:root{--bg:#141a17;--card:#1e2723;--tx:#e6eee9;--mu:#93a39a;--bd:#2f3b35}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--g);color:#fff;padding:14px 18px;font-weight:600}
+nav{display:flex;gap:6px;padding:10px 14px;overflow-x:auto}
+nav button,.btn{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:8px 14px;border-radius:8px;cursor:pointer}
+nav button.on{background:var(--g);color:#fff;border-color:var(--g)}
+main{padding:0 14px 30px;max-width:1000px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
+.bar{height:10px;background:var(--bd);border-radius:6px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%}
+.tag{font-size:12px;padding:2px 8px;border-radius:10px;color:#fff}
+input{padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)}
+table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--bd);text-align:left}
+.mu{color:var(--mu);font-size:13px}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+</style></head><body>
+<header>Hệ thống phân loại rác và bảo vệ môi trường</header>
+<nav id="nav"></nav><main id="m"></main>
+<script>
+const TABS={thung:'Trạng thái thùng',canhbao:'Cảnh báo',diem:'Điểm thu gom',thongke:'Thống kê',test:'Thử bỏ rác'};
+const MAU={binh_thuong:'#2e7d4f',sap_day:'#e0a100',day:'#c62828',loi:'#6b7a72'};
+const TEN={binh_thuong:'Bình thường',sap_day:'Sắp đầy',day:'Đầy',loi:'Lỗi'};
+let tab='thung';
+const api=async(u,o)=>{const r=await fetch('/api/'+u,o);if(!r.ok)throw new Error((await r.json()).detail||r.status);return r.json()};
+const send=(m,u,b)=>api(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=t=>t?new Date(t).toLocaleString('vi-VN'):'';
+function nav(){document.getElementById('nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button class="${k==tab?'on':''}" onclick="go('${k}')">${v}</button>`).join('')}
+function go(t){tab=t;nav();draw()}
+const V={
+ async thung(){const [t,u]=await Promise.all([api('thung'),api('uu-tien')]);
+  return `<h3>Các thùng</h3><div class="grid">${t.map(x=>`<div class="card"><b>${esc(x.loai_rac)}</b> <span class="mu">${esc(x.diem_thu_gom)}</span>
+  <div class="bar"><i style="width:${Math.min(x.phan_tram_day,100)}%;background:${MAU[x.trang_thai]}"></i></div>
+  ${x.so_luong}/${x.suc_chua} (${x.phan_tram_day}%) <span class="tag" style="background:${MAU[x.trang_thai]}">${TEN[x.trang_thai]}</span>
+  <div class="row"><button class="btn" onclick="don(${x.thung_id})">Đã dọn thùng</button></div></div>`).join('')}</div>
+  <h3>Thùng cần dọn trước</h3><div class="card">${u.length?u.map((x,i)=>`${i+1}. ${esc(x.loai_rac)} - ${esc(x.diem_thu_gom)}: ${x.phan_tram_day}%`).join('<br>'):'<span class="mu">Chưa có thùng nào có rác</span>'}</div>`},
+ async canhbao(){const c=await api('canh-bao');
+  return `<h3>Cảnh báo chưa xử lý</h3><div class="card">${c.length?`<table>${c.map(x=>`<tr><td>${fmt(x.tao_luc)}</td><td>${esc(x.diem||'')} ${esc(x.loai_rac||'')}</td><td>${esc(x.noi_dung)}</td></tr>`).join('')}</table>`:'<span class="mu">Không có cảnh báo</span>'}</div>
+  <p class="mu">Cảnh báo tự đóng khi nhân viên bấm "Đã dọn thùng".</p>`},
+ async diem(){const d=await api('diem-thu-gom');
+  return `<h3>Điểm thu gom</h3><div class="row"><input id="dt" placeholder="Tên điểm"><input id="dv" placeholder="Vị trí"><button class="btn" onclick="themDiem()">Thêm điểm</button></div>
+  <div class="card"><table><tr><th>#</th><th>Tên</th><th>Vị trí</th><th>Hoạt động</th><th></th></tr>${d.map(x=>`<tr><td>${x.id}</td><td>${esc(x.ten)}</td><td>${esc(x.vi_tri)}</td><td>${x.hoat_dong?'Có':'Tắt'}</td>
+  <td><button class="btn" onclick="suaDiem(${x.id},'${esc(x.ten).replace(/'/g,'')}','${esc(x.vi_tri).replace(/'/g,'')}',${!x.hoat_dong})">${x.hoat_dong?'Tắt':'Bật'}</button></td></tr>`).join('')}</table></div>`},
+ async thongke(){const s=await api('thong-ke?so_ngay=7');const mx=Math.max(1,...s.map(x=>+x.so_luong));
+  return `<h3>Số rác 7 ngày gần đây</h3><div class="card">${s.length?s.map(x=>`<div class="row" style="align-items:center;margin:4px 0"><span style="width:90px" class="mu">${String(x.ngay).slice(0,10)}</span><span style="width:90px">${esc(x.loai_rac)}</span>
+  <div class="bar" style="flex:1;margin:0"><i style="width:${x.so_luong/mx*100}%;background:var(--g)"></i></div><b>${x.so_luong}</b></div>`).join(''):'<span class="mu">Chưa có dữ liệu</span>'}</div>`},
+ async test(){return `<h3>Thử bỏ rác (giả lập ESP32)</h3><p class="mu">Gửi một món rác vào điểm thu gom số 1 để kiểm tra cả hệ thống.</p>
+  <div class="row">${[['nhua','Nhựa'],['lon','Lon'],['giay','Giấy'],['','Không nhận ra']].map(([k,v])=>`<button class="btn" onclick="boRac('${k}')">${v}</button>`).join('')}</div><div id="kq" class="mu"></div>`}
+};
+async function draw(){try{document.getElementById('m').innerHTML=await V[tab]()}catch(e){document.getElementById('m').innerHTML=`<div class="card">Lỗi: ${esc(e.message)}</div>`}}
+async function don(i){await send('POST',`thung/${i}/don`);draw()}
+async function themDiem(){const t=dt.value.trim();if(!t)return;await send('POST','diem-thu-gom',{ten:t,vi_tri:dv.value});draw()}
+async function suaDiem(i,t,v,h){await send('PUT','diem-thu-gom/'+i,{ten:t,vi_tri:v,hoat_dong:h});draw()}
+async function boRac(k){try{const r=await send('POST','bo-rac',{diem_id:1,loai_ma:k||null,do_tin_cay:.9});kq.textContent='Đã gửi, thùng số '+r.thung_id+': '+TEN[r.trang_thai]}catch(e){kq.textContent='Lỗi: '+e.message}}
+nav();draw();setInterval(()=>{if(tab!='test'&&!document.activeElement.matches('input'))draw()},5000);
+</script></body></html>

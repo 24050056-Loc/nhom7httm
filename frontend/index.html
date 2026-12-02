@@ -1,60 +1,110 @@
 <!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Phân loại rác - Nhóm 7</title>
-<style>
-:root{--bg:#f4f6f5;--card:#fff;--tx:#1d2b24;--mu:#6b7a72;--g:#2e7d4f;--y:#e0a100;--r:#c62828;--bd:#dde4e0}
-@media(prefers-color-scheme:dark){:root{--bg:#141a17;--card:#1e2723;--tx:#e6eee9;--mu:#93a39a;--bd:#2f3b35}}
-*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
-header{background:var(--g);color:#fff;padding:14px 18px;font-weight:600}
-nav{display:flex;gap:6px;padding:10px 14px;overflow-x:auto}
-nav button,.btn{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:8px 14px;border-radius:8px;cursor:pointer}
-nav button.on{background:var(--g);color:#fff;border-color:var(--g)}
-main{padding:0 14px 30px;max-width:1000px;margin:auto}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
-.bar{height:10px;background:var(--bd);border-radius:6px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%}
-.tag{font-size:12px;padding:2px 8px;border-radius:10px;color:#fff}
-input{padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)}
-table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--bd);text-align:left}
-.mu{color:var(--mu);font-size:13px}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-</style></head><body>
-<header>Hệ thống phân loại rác và bảo vệ môi trường</header>
-<nav id="nav"></nav><main id="m"></main>
-<script>
-const TABS={thung:'Trạng thái thùng',canhbao:'Cảnh báo',diem:'Điểm thu gom',thongke:'Thống kê',test:'Thử bỏ rác'};
-const MAU={binh_thuong:'#2e7d4f',sap_day:'#e0a100',day:'#c62828',loi:'#6b7a72'};
-const TEN={binh_thuong:'Bình thường',sap_day:'Sắp đầy',day:'Đầy',loi:'Lỗi'};
-let tab='thung';
-const api=async(u,o)=>{const r=await fetch('/api/'+u,o);if(!r.ok)throw new Error((await r.json()).detail||r.status);return r.json()};
-const send=(m,u,b)=>api(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const fmt=t=>t?new Date(t).toLocaleString('vi-VN'):'';
-function nav(){document.getElementById('nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button class="${k==tab?'on':''}" onclick="go('${k}')">${v}</button>`).join('')}
-function go(t){tab=t;nav();draw()}
-const V={
- async thung(){const [t,u]=await Promise.all([api('thung'),api('uu-tien')]);
-  return `<h3>Các thùng</h3><div class="grid">${t.map(x=>`<div class="card"><b>${esc(x.loai_rac)}</b> <span class="mu">${esc(x.diem_thu_gom)}</span>
-  <div class="bar"><i style="width:${Math.min(x.phan_tram_day,100)}%;background:${MAU[x.trang_thai]}"></i></div>
-  ${x.so_luong}/${x.suc_chua} (${x.phan_tram_day}%) <span class="tag" style="background:${MAU[x.trang_thai]}">${TEN[x.trang_thai]}</span>
-  <div class="row"><button class="btn" onclick="don(${x.thung_id})">Đã dọn thùng</button></div></div>`).join('')}</div>
-  <h3>Thùng cần dọn trước</h3><div class="card">${u.length?u.map((x,i)=>`${i+1}. ${esc(x.loai_rac)} - ${esc(x.diem_thu_gom)}: ${x.phan_tram_day}%`).join('<br>'):'<span class="mu">Chưa có thùng nào có rác</span>'}</div>`},
- async canhbao(){const c=await api('canh-bao');
-  return `<h3>Cảnh báo chưa xử lý</h3><div class="card">${c.length?`<table>${c.map(x=>`<tr><td>${fmt(x.tao_luc)}</td><td>${esc(x.diem||'')} ${esc(x.loai_rac||'')}</td><td>${esc(x.noi_dung)}</td></tr>`).join('')}</table>`:'<span class="mu">Không có cảnh báo</span>'}</div>
-  <p class="mu">Cảnh báo tự đóng khi nhân viên bấm "Đã dọn thùng".</p>`},
- async diem(){const d=await api('diem-thu-gom');
-  return `<h3>Điểm thu gom</h3><div class="row"><input id="dt" placeholder="Tên điểm"><input id="dv" placeholder="Vị trí"><button class="btn" onclick="themDiem()">Thêm điểm</button></div>
-  <div class="card"><table><tr><th>#</th><th>Tên</th><th>Vị trí</th><th>Hoạt động</th><th></th></tr>${d.map(x=>`<tr><td>${x.id}</td><td>${esc(x.ten)}</td><td>${esc(x.vi_tri)}</td><td>${x.hoat_dong?'Có':'Tắt'}</td>
-  <td><button class="btn" onclick="suaDiem(${x.id},'${esc(x.ten).replace(/'/g,'')}','${esc(x.vi_tri).replace(/'/g,'')}',${!x.hoat_dong})">${x.hoat_dong?'Tắt':'Bật'}</button></td></tr>`).join('')}</table></div>`},
- async thongke(){const s=await api('thong-ke?so_ngay=7');const mx=Math.max(1,...s.map(x=>+x.so_luong));
-  return `<h3>Số rác 7 ngày gần đây</h3><div class="card">${s.length?s.map(x=>`<div class="row" style="align-items:center;margin:4px 0"><span style="width:90px" class="mu">${String(x.ngay).slice(0,10)}</span><span style="width:90px">${esc(x.loai_rac)}</span>
-  <div class="bar" style="flex:1;margin:0"><i style="width:${x.so_luong/mx*100}%;background:var(--g)"></i></div><b>${x.so_luong}</b></div>`).join(''):'<span class="mu">Chưa có dữ liệu</span>'}</div>`},
- async test(){return `<h3>Thử bỏ rác (giả lập ESP32)</h3><p class="mu">Gửi một món rác vào điểm thu gom số 1 để kiểm tra cả hệ thống.</p>
-  <div class="row">${[['nhua','Nhựa'],['lon','Lon'],['giay','Giấy'],['','Không nhận ra']].map(([k,v])=>`<button class="btn" onclick="boRac('${k}')">${v}</button>`).join('')}</div><div id="kq" class="mu"></div>`}
-};
-async function draw(){try{document.getElementById('m').innerHTML=await V[tab]()}catch(e){document.getElementById('m').innerHTML=`<div class="card">Lỗi: ${esc(e.message)}</div>`}}
-async function don(i){await send('POST',`thung/${i}/don`);draw()}
-async function themDiem(){const t=dt.value.trim();if(!t)return;await send('POST','diem-thu-gom',{ten:t,vi_tri:dv.value});draw()}
-async function suaDiem(i,t,v,h){await send('PUT','diem-thu-gom/'+i,{ten:t,vi_tri:v,hoat_dong:h});draw()}
-async function boRac(k){try{const r=await send('POST','bo-rac',{diem_id:1,loai_ma:k||null,do_tin_cay:.9});kq.textContent='Đã gửi, thùng số '+r.thung_id+': '+TEN[r.trang_thai]}catch(e){kq.textContent='Lỗi: '+e.message}}
-nav();draw();setInterval(()=>{if(tab!='test'&&!document.activeElement.matches('input'))draw()},5000);
-</script></body></html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1714">
+  <title>EcoSort | HMI phân loại rác</title>
+  <link rel="stylesheet" href="/static/hmi.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="EcoSort trang chủ">
+        <span class="brand-mark">E</span>
+        <span><strong>ecosort</strong><small>CONTROL SYSTEM</small></span>
+      </a>
+      <div class="side-label">ĐIỀU KHIỂN</div>
+      <a class="side-link active" href="#overview"><span class="side-icon">◫</span> Tổng quan HMI</a>
+      <a class="side-link" href="#sensors"><span class="side-icon">⌁</span> Cảm biến & chân GPIO</a>
+      <a class="side-link" href="#controls"><span class="side-icon">⊙</span> Điều khiển cơ cấu</a>
+      <div class="side-divider"></div>
+      <div class="side-label">HỆ THỐNG</div>
+      <a class="side-link" href="/static/quanly.html"><span class="side-icon">▦</span> Quản lý & thống kê</a>
+      <div class="sidebar-bottom">
+        <div class="project-badge"><span class="live-dot"></span><div><strong>NHÓM 7 · 27TH02</strong><small>CK-E02 · INF1203</small></div></div>
+        <small class="sidebar-credit">Giảng viên: ThS. Dương Anh Tuấn</small>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="breadcrumb"><span>Hệ thống</span><b>/</b><strong>HMI vận hành</strong></div>
+        <div class="topbar-right">
+          <span class="clock" id="clock">--:--:--</span>
+          <span class="connection-pill" id="mqtt-pill"><i></i><span id="mqtt-label">MQTT chưa kết nối</span></span>
+          <button class="icon-button" id="settings-open" title="Cấu hình MQTT" aria-label="Cấu hình MQTT">⚙</button>
+        </div>
+      </header>
+
+      <div class="page-wrap">
+        <section class="page-heading" id="overview">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> SMART WASTE SORTING</div>
+            <h1>Trung tâm vận hành</h1>
+            <p>Theo dõi trạng thái thùng, cảm biến và cơ cấu phân loại theo thời gian thực.</p>
+          </div>
+          <div class="device-card">
+            <div class="device-icon">⌘</div>
+            <div><small>THIẾT BỊ ESP32</small><strong id="device-name">esp32-01</strong></div>
+            <span class="device-status" id="device-status"><i></i><span>Chưa có dữ liệu</span></span>
+          </div>
+        </section>
+
+        <section class="metric-grid" aria-label="Tổng quan thiết bị">
+          <article class="metric-card"><div class="metric-top"><span>CHẾ ĐỘ VẬN HÀNH</span><span class="metric-icon mint">⏵</span></div><div class="metric-value" id="mode-value">—</div><div class="metric-foot"><span class="subtle-dot"></span><span id="mode-subtitle">Chờ ESP32 gửi trạng thái</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>RÁC VỪA NHẬN DIỆN</span><span class="metric-icon violet">✳</span></div><div class="metric-value" id="waste-value">Chưa có</div><div class="metric-foot"><span id="waste-confidence">Chờ kết quả từ máy tính</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>TỔNG VẬT THỂ</span><span class="metric-icon amber">▤</span></div><div class="metric-value" id="total-count">0</div><div class="metric-foot"><span>Đếm theo dữ liệu ESP32 gửi lên</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 9</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
+        </section>
+
+        <section class="section-block bins-section">
+          <div class="section-heading"><div><div class="eyebrow">TÌNH TRẠNG PHÂN LOẠI</div><h2>Trạng thái các ngăn</h2></div><div class="section-note"><span class="live-dot"></span> Cập nhật qua MQTT</div></div>
+          <div class="bin-grid" id="bin-grid"></div>
+        </section>
+
+        <div class="content-grid">
+          <section class="panel sensors-panel" id="sensors">
+            <div class="panel-heading"><div><div class="eyebrow">INPUT MONITOR</div><h2>Cảm biến & GPIO</h2></div><span class="count-chip">9 cảm biến</span></div>
+            <div class="sensor-grid" id="sensor-grid"></div>
+            <div class="opto-row"><div class="sensor-bullet">◉</div><div class="sensor-name"><strong>Opto cách ly</strong><small>Đầu vào đếm/tín hiệu</small></div><span class="gpio-chip">GPIO 15</span><span class="signal-state unknown" id="opto-state">Chưa nhận</span></div>
+            <div class="sensor-legend"><span><i class="legend-on"></i> Đang kích hoạt</span><span><i class="legend-off"></i> Bình thường</span><span><i class="legend-unknown"></i> Chưa có dữ liệu</span></div>
+          </section>
+
+          <section class="panel controls-panel" id="controls">
+            <div class="panel-heading"><div><div class="eyebrow">ACTUATOR CONTROL</div><h2>Điều khiển cơ cấu</h2></div><span class="control-lock" id="control-lock">🔒 Chưa kết nối</span></div>
+            <div class="mode-row"><div><strong>Chế độ làm việc</strong><small>Chạy tay cho phép thử từng servo</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>Tự động</button><button id="mode-manual" disabled>Chạy tay</button></div></div>
+            <div class="actuator-status"><div class="actuator-symbol">↗</div><div><strong>Băng chuyền</strong><small id="conveyor-status">Chưa rõ trạng thái</small></div><button class="toggle-button" id="conveyor-toggle" disabled aria-label="Điều khiển băng chuyền"><span></span></button></div>
+            <div class="servo-heading"><strong>Thử servo</strong><small>Chỉ hoạt động ở chế độ chạy tay</small></div>
+            <div class="servo-list" id="servo-list"></div>
+            <div class="relay-warning"><span>!</span><div><strong>Relay đang khai báo ở GPIO 34</strong><p>GPIO34 trên ESP32 thường chỉ nhận tín hiệu vào, không xuất điều khiển. Đã khóa nút băng chuyền để tránh báo chạy khi relay không thể đóng.</p></div></div>
+          </section>
+        </div>
+
+        <section class="panel events-panel">
+          <div class="panel-heading"><div><div class="eyebrow">EVENT STREAM</div><h2>Sự kiện gần đây</h2></div><button class="text-button" id="clear-events">Xóa lịch sử trên màn hình</button></div>
+          <div class="events-table-wrap"><table class="events-table"><thead><tr><th>THỜI GIAN</th><th>SỰ KIỆN</th><th>CHI TIẾT</th><th>NGUỒN</th></tr></thead><tbody id="event-list"><tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr></tbody></table></div>
+        </section>
+
+        <footer class="page-footer"><span>EcoSort HMI <b>·</b> Nhóm 7 — Lớp 27TH02</span><span id="last-seen">Chưa nhận bản tin từ ESP32</span></footer>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="mqtt-dialog" class="mqtt-dialog">
+    <div class="dialog-head"><div><div class="eyebrow">MESSAGE BROKER</div><h2>Cấu hình MQTT</h2><p>ESP32 và màn hình HMI phải cùng kết nối một broker.</p></div><button class="icon-button" type="button" id="settings-close" aria-label="Đóng">×</button></div>
+    <form id="mqtt-form" class="mqtt-form">
+      <label>Địa chỉ WebSocket broker<input id="broker-url" type="url" placeholder="wss://broker.example.com:8884/mqtt" required></label>
+      <div class="form-two"><label>Topic gốc<input id="topic-root" value="nhom7httm/esp32-01" required></label><label>Client ID<input id="client-id" required></label></div>
+      <div class="form-two"><label>Tài khoản <span class="optional">(nếu có)</span><input id="mqtt-user" autocomplete="username"></label><label>Mật khẩu <span class="optional">(nếu có)</span><input id="mqtt-pass" type="password" autocomplete="current-password"></label></div>
+      <div class="broker-hint"><strong>Broker demo:</strong> <code>ws://broker.hivemq.com:8000/mqtt</code> dùng chung công khai, không gửi dữ liệu riêng tư. Để dùng broker riêng, nhập địa chỉ WebSocket và tài khoản do bạn cấu hình.</div>
+      <div class="topic-hint"><strong>Topic:</strong> <code id="topic-preview">nhom7httm/esp32-01/#</code><br><strong>ESP32 gửi:</strong> <code>/status</code>, <code>/sensors</code>, <code>/bins</code>, <code>/event</code><br><strong>HMI gửi lệnh:</strong> <code>/command</code></div>
+      <div class="dialog-actions"><button type="button" class="button secondary" id="disconnect-btn">Ngắt kết nối</button><button type="submit" class="button primary" id="connect-btn">Kết nối MQTT</button></div>
+      <p class="form-message" id="form-message" role="status"></p>
+    </form>
+  </dialog>
+
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="/static/hmi.js"></script>
+</body>
+</html>
