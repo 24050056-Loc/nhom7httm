@@ -1,0 +1,6 @@
+path: "C:/Users/djtru/OneDrive/Desktop/New folder/nhom7httm/phan-loai-rac/yolo_cap_paper_dataset"
+train: images/train
+val: images/val
+names:
+  0: cap
+  1: paper
