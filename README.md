@@ -1,6 +1,6 @@
 # Phan loai rac - Nhom 7
 
-Repository gom ung dung phan loai rac FastAPI/MySQL, cong cu gan nhan va train YOLOv8 ba lop, cung mot goi mo hinh nghien cuu YOLO11 rieng.
+Repository gom ung dung phan loai rac FastAPI/MySQL, cong cu gan nhan va train YOLOv8 ba lop, giao dien HMI MQTT cho ESP32, cung mot goi mo hinh nghien cuu YOLO11 rieng.
 
 ## Ung dung web va API
 
@@ -25,6 +25,14 @@ ESP32 hoac may tinh gui du lieu bang `POST /api/bo-rac`, vi du:
 `loai_ma` ho tro `nhua`, `lon`, `giay`, `hon_hop`; co the gui them `ma_qr` de cong diem.
 
 Luu y: cac API thay doi du lieu hien chua co xac thuc. Chi chay trong moi truong local/development; khong cong khai may chu len Internet neu chua bo sung xac thuc va cau hinh bao mat.
+
+## HMI MQTT cho ESP32
+
+Trang chu `http://localhost:8000/` la HMI theo doi 4 ngan, 9 cam bien, opto va che do van hanh. Mo nut cai dat de cau hinh broker MQTT over WebSocket. ESP32 va HMI can dung cung broker va topic goc; xem payload trong [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
+
+Sketch mau nam tai `firmware/esp32_mqtt_hmi.ino` (can PubSubClient, ArduinoJson 6.x va ESP32Servo). Dien Wi-Fi/broker, kiem tra muc logic cam bien va chinh goc servo theo co cau truoc khi nap. GPIO34 tren ESP32 thuong chi la ngo vao; dieu khien bang chuyen dang bi khoa cho den khi relay duoc doi sang GPIO xuat phu hop.
+
+Broker MQTT demo la cong khai, khong co phan quyen rieng cho nhom. Chi dung de thu voi du lieu khong nhay cam; khong ket noi co cau that vao broker cong khai. Truoc khi dieu khien phan cung, dung broker rieng co xac thuc va gioi han quyen publish/subscribe.
 
 ## Gan nhan, train va webcam YOLOv8
 
