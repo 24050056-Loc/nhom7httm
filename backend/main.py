@@ -49,9 +49,44 @@ class Diem(BaseModel):
     hoat_dong: bool = True
 
 
+WASTE_CODE_ALIASES = {
+    "nhua": "nhua",
+    "plastic": "nhua",
+    "cap": "nhua",
+    "nap chai nhua": "nhua",
+    "nắp chai nhựa": "nhua",
+    "lon": "lon",
+    "can": "lon",
+    "lon nuoc": "lon",
+    "lon nước": "lon",
+    "metal": "lon",
+    "giay": "giay",
+    "paper": "giay",
+    "cuc giay": "giay",
+    "cục giấy": "giay",
+    "hon hop": "hon_hop",
+    "rác tổng hợp": "hon_hop",
+    "rác hỗn hợp": "hon_hop",
+    "mixed": "hon_hop",
+    "other": "hon_hop",
+}
+RECOGNIZED_WASTE_CODES = {"nhua", "lon", "giay"}
+CLASSIFICATION_CONFIDENCE_THRESHOLD = 0.60
+
+
+def resolve_waste_class(value: Optional[str], confidence: Optional[float] = None):
+    normalized = " ".join((value or "").strip().casefold().replace("_", " ").split())
+    code = WASTE_CODE_ALIASES.get(normalized)
+    if code in RECOGNIZED_WASTE_CODES and (
+        confidence is None or confidence >= CLASSIFICATION_CONFIDENCE_THRESHOLD
+    ):
+        return code, True
+    return "hon_hop", False
+
+
 @app.post("/api/bo-rac")
 def bo_rac(b: BoRac):
-    ma = b.loai_ma or "hon_hop"
+    ma, recognized = resolve_waste_class(b.loai_ma, b.do_tin_cay)
     t = rows("SELECT t.id, l.id AS loai_id FROM thung t JOIN loai_rac l ON l.id=t.loai_id "
              "WHERE t.diem_id=%s AND l.ma=%s", (b.diem_id, ma))
     if not t:
@@ -60,8 +95,8 @@ def bo_rac(b: BoRac):
     sv = rows("SELECT id FROM nguoi_dung WHERE ma_qr=%s", (b.ma_qr,)) if b.ma_qr else []
     uid = sv[0]["id"] if sv else None
     lid = run("INSERT INTO lich_su_bo_rac(thung_id,loai_nhan_biet,do_tin_cay,nguoi_dung_id) "
-              "VALUES (%s,%s,%s,%s)", (tid, t[0]["loai_id"] if b.loai_ma else None, b.do_tin_cay, uid))
-    if uid and b.loai_ma:        # bỏ đúng loại thì +10 điểm xanh
+              "VALUES (%s,%s,%s,%s)", (tid, t[0]["loai_id"] if recognized else None, b.do_tin_cay, uid))
+    if uid and recognized:       # chỉ cộng điểm khi nhận diện đúng một trong ba loại
         run("INSERT INTO diem_xanh(nguoi_dung_id,lich_su_id,diem,ly_do) VALUES (%s,%s,10,'Bỏ rác đúng')", (uid, lid))
     st = rows("SELECT trang_thai FROM thung WHERE id=%s", (tid,))[0]["trang_thai"]
     if st in ("sap_day", "day") and not rows(

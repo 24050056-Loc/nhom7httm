@@ -34,7 +34,7 @@ from torchvision import datasets, models, transforms
 DATA_DIR = Path("dataset")
 MODEL_PATH = Path("waste_model.pth")
 IMG_SIZE = 224
-CONF_THRESHOLD = 0.60  # dưới ngưỡng này sẽ báo "không chắc chắn"
+CONF_THRESHOLD = 0.60  # dưới ngưỡng này chuyển vào rác tổng hợp
 LABEL_VI = {"can": "Lon nước", "paper": "Cục giấy", "cap": "Nắp chai nhựa"}
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -221,7 +221,7 @@ def classify(model, classes, path):
     name = classes[idx.item()]
     label = LABEL_VI.get(name, name)
     if conf.item() < CONF_THRESHOLD:
-        label = f"Không chắc chắn ({label}?)"
+        label = "Rác tổng hợp"
     return label, conf.item()
 
 

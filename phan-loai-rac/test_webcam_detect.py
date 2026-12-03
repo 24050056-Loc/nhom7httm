@@ -2,8 +2,12 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-
-from webcam_detect import find_latest_weights, open_camera
+from webcam_detect import (
+    detected_waste,
+    find_latest_weights,
+    mixed_waste_detection,
+    open_camera,
+)
 
 
 class FakeCapture:
@@ -33,6 +37,44 @@ class FakeOpenCV:
     def VideoCapture(self, camera_index, backend):
         self.attempted_backends.append((camera_index, backend))
         return self.captures[backend]
+
+
+class Scalar:
+    def __init__(self, value):
+        self.value = value
+
+    def item(self):
+        return self.value
+
+
+class TensorValues:
+    def __init__(self, values):
+        self.values = values
+
+    def __len__(self):
+        return len(self.values)
+
+    def __getitem__(self, index):
+        return Scalar(self.values[index])
+
+    def argmax(self):
+        return Scalar(max(range(len(self.values)), key=self.values.__getitem__))
+
+
+class FakeBoxes:
+    def __init__(self, classes=(), confidences=(), coordinates=None):
+        self.cls = TensorValues(classes)
+        self.conf = TensorValues(confidences)
+        self.xyxy = coordinates or []
+
+    def __len__(self):
+        return len(self.cls)
+
+
+class FakeResult:
+    def __init__(self, names, boxes):
+        self.names = names
+        self.boxes = boxes
 
 
 class LatestWeightsTests(unittest.TestCase):
@@ -79,6 +121,46 @@ class CameraBackendTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "Khong doc duoc frame"):
             open_camera(FakeOpenCV(captures), 0)
+
+
+class WebcamDetectionTests(unittest.TestCase):
+    def test_no_detections_is_mixed_waste(self):
+        result = FakeResult({0: "can"}, FakeBoxes())
+
+        self.assertEqual(detected_waste(result), (None, None))
+
+    def test_highest_confidence_supported_detection_is_selected(self):
+        result = FakeResult(
+            {0: "can", 1: "cap"},
+            FakeBoxes(classes=[0, 1], confidences=[0.7, 0.9]),
+        )
+
+        self.assertEqual(detected_waste(result), ("nhua", 0.9))
+
+    def test_unknown_model_class_is_mixed_waste(self):
+        result = FakeResult({0: "unknown"}, FakeBoxes(classes=[0], confidences=[0.8]))
+
+        self.assertEqual(detected_waste(result), (None, 0.8))
+
+    def test_generic_detection_returns_box_and_model_label(self):
+        result = FakeResult(
+            {0: "bottle", 1: "cup"},
+            FakeBoxes(
+                classes=[0, 1],
+                confidences=[0.7, 0.9],
+                coordinates=[[10, 20, 50, 80], [30, 40, 90, 100]],
+            ),
+        )
+
+        self.assertEqual(
+            mixed_waste_detection(result),
+            ((30, 40, 90, 100), "cup", 0.9),
+        )
+
+    def test_generic_model_without_boxes_returns_none(self):
+        result = FakeResult({0: "bottle"}, FakeBoxes())
+
+        self.assertIsNone(mixed_waste_detection(result))
 
 
 if __name__ == "__main__":

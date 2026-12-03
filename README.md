@@ -11,10 +11,10 @@ Repository gom ung dung phan loai rac FastAPI/MySQL, cong cu gan nhan va train Y
 cd backend
 python -m pip install -r requirements.txt
 $env:DB_PASS = "mat_khau_MySQL"
-uvicorn main:app --reload
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Ung dung mo tai `http://localhost:8000`; tai lieu API tai `/docs`. Co the cau hinh `DB_HOST`, `DB_USER`, `DB_PASS` va `DB_NAME` bang bien moi truong.
+Lenh nay chay FastAPI tren `0.0.0.0:8000` de thiet bi trong mang LAN co the truy cap. Ung dung mo tren may tinh tai `http://localhost:8000`; tai lieu API tai `/docs`. Co the cau hinh `DB_HOST`, `DB_USER`, `DB_PASS` va `DB_NAME` bang bien moi truong.
 
 ESP32 hoac may tinh gui du lieu bang `POST /api/bo-rac`, vi du:
 
@@ -22,7 +22,7 @@ ESP32 hoac may tinh gui du lieu bang `POST /api/bo-rac`, vi du:
 {"diem_id":1,"loai_ma":"nhua","do_tin_cay":0.92}
 ```
 
-`loai_ma` ho tro `nhua`, `lon`, `giay`, `hon_hop`; co the gui them `ma_qr` de cong diem.
+`loai_ma` nhan dien cac ma `nhua`, `lon`, `giay` (chap nhan ten model `cap`, `can`, `paper` va ten vat lieu tuong ung). Neu rong, do tin cay duoi nguong, hoac la ma khong nhan dien duoc, rac se duoc dua vao thung `hon_hop`; truong nhan dien duoc luu NULL va khong cong diem xanh.
 
 Luu y: cac API thay doi du lieu hien chua co xac thuc. Chi chay trong moi truong local/development; khong cong khai may chu len Internet neu chua bo sung xac thuc va cau hinh bao mat.
 
@@ -41,12 +41,15 @@ Thu muc `mobile app/` la ung dung React Native chay bang Expo Go, gom cac chuc n
    ```powershell
    cd "mobile app"
    npm install
-   npx expo start
+   npx expo start --lan
    ```
 
 2. Quet ma QR bang Expo Go. Dien thoai va may tinh chay Expo/backend can dung cung mang Wi-Fi.
-3. Trong **Cai dat**, doi dia chi backend thanh IP LAN cua may tinh, vi du `http://192.168.1.10:8000` (khong dung `localhost` tren dien thoai).
-4. Neu dung HMI, cau hinh broker MQTT WebSocket va topic goc giong ESP32, sau do bam **Luu & ket noi**.
+3. `npm start` tu tim IPv4 LAN, dua dia chi do cho Expo Go va app tu thu backend tren cong 8000. Neu khong tu nhan dien, nhap IP LAN trong **Cai dat**; lay IPv4 cua card Wi-Fi bang lenh `ipconfig` (khong dung `localhost` tren dien thoai).
+4. Tren dien thoai, mo `http://<IP-LAN-may-tinh>:8000/docs` de kiem tra ket noi. Neu trang `/docs` khong mo duoc, kiem tra Windows Firewall cho phep Python tren mang Private va dam bao router khong bat che do cach ly cac thiet bi Wi-Fi.
+5. Neu dung HMI, cau hinh broker MQTT WebSocket va topic goc giong ESP32, sau do bam **Luu & ket noi**.
+
+Khi can chan doan, giu mo terminal dang chay `npm start`/`npx expo start` va loc cac dong co nhan `[EcoSort]`. Log `[EcoSort][API]` hien URL, method, HTTP status va thoi gian; log `[EcoSort][MQTT]` hien trang thai broker/topic va loi ket noi. Mat khau va payload MQTT khong duoc ghi log.
 
 Kiem tra TypeScript bang `npm run typecheck` trong thu muc `mobile app/`. Backend FastAPI va MySQL van can chay rieng nhu phan huong dan ben tren.
 
@@ -108,10 +111,10 @@ Script tao dataset tai `yolo_all_classes_dataset`, giu class ID `0=can`, `1=cap`
 
 ```powershell
 python webcam_detect.py --device 0
-python webcam_detect.py --weights runs\detect\train-all-classes\weights\best.pt --device 0 --conf 0.75
+python webcam_detect.py --weights runs\detect\train-all-classes\weights\best.pt --device 0 --conf 0.25
 ```
 
-Dung `--camera 1` de chon camera khac, `--device cpu` de chay CPU; nhan `q` de thoat.
+Dung `--camera 1` de chon camera khac, `--device cpu` de chay CPU. Khi cua so camera dang duoc chon, nhan `u`: neu model rac nhan ra `can`, `cap` hoac `paper`, ket qua do duoc hien thi; neu khong, model YOLO tong quat `yolov8n.pt` se thu tim box va gan nhan `Rac tong hop`. Model tong quat duoc tai khi can lan dau (may can co Internet); co the doi model bang `--fallback-weights` va nguong bang `--fallback-conf`. Ket qua chi hien thi tren camera va terminal, khong gui len backend. Neu ca hai model khong tim thay vat the, can bo sung du lieu va huan luyen model cho vat the do. Nhan `q` de thoat.
 
 ### Kiem tra
 
