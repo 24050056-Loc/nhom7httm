@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "EcoSort Nhóm 7",
+    "slug": "ecosort-nhom7",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "backgroundColor": "#08110D"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "vn.nhom7.ecosort"
+    }
+  }
+}

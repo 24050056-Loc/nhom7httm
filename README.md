@@ -98,3 +98,7 @@ python -m unittest discover -p "test_*.py"
 ## Goi mo hinh nghien cuu YOLO11
 
 `waste-sorting-model/` la goi rieng voi model YOLO11 19 lop, khong phai model YOLOv8 ba lop o tren. Xem README, NOTICE va thong tin license/citation trong thu muc do truoc khi su dung hoac phan phoi.
+
+## Ung dung mobile Expo Go
+
+App di dong nam trong `mobile/`. Huong dan cai dat, quet QR bang Expo Go va cau hinh MQTT xem trong [mobile/README.md](mobile/README.md).
