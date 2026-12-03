@@ -26,6 +26,30 @@ ESP32 hoac may tinh gui du lieu bang `POST /api/bo-rac`, vi du:
 
 Luu y: cac API thay doi du lieu hien chua co xac thuc. Chi chay trong moi truong local/development; khong cong khai may chu len Internet neu chua bo sung xac thuc va cau hinh bao mat.
 
+## Ung dung di dong Expo Go
+
+Thu muc `mobile app/` la ung dung React Native chay bang Expo Go, gom cac chuc nang hien co tren web:
+
+- HMI MQTT: trang thai ESP32, 9 cam bien va opto, che do tu dong/chay tay, thu servo, ket qua nhan dien va su kien. Dieu khien bang chuyen van bi khoa giong tren web do relay dang khai bao o GPIO34.
+- Quan ly: xem muc day va thu tu uu tien don thung, ghi nhan da don, xem canh bao chua xu ly, tao/bat/tat diem thu gom va xem thong ke 7 ngay.
+- Thu bo rac: gui ban ghi gia lap vao API voi loai rac va do tin cay 0.9.
+
+### Chay bang Expo Go
+
+1. Cai Node.js, Expo Go tren dien thoai, va cac dependency:
+
+   ```powershell
+   cd "mobile app"
+   npm install
+   npx expo start
+   ```
+
+2. Quet ma QR bang Expo Go. Dien thoai va may tinh chay Expo/backend can dung cung mang Wi-Fi.
+3. Trong **Cai dat**, doi dia chi backend thanh IP LAN cua may tinh, vi du `http://192.168.1.10:8000` (khong dung `localhost` tren dien thoai).
+4. Neu dung HMI, cau hinh broker MQTT WebSocket va topic goc giong ESP32, sau do bam **Luu & ket noi**.
+
+Kiem tra TypeScript bang `npm run typecheck` trong thu muc `mobile app/`. Backend FastAPI va MySQL van can chay rieng nhu phan huong dan ben tren.
+
 ## HMI MQTT cho ESP32
 
 Trang chu `http://localhost:8000/` la HMI theo doi 4 ngan, 9 cam bien, opto va che do van hanh. Mo nut cai dat de cau hinh broker MQTT over WebSocket. ESP32 va HMI can dung cung broker va topic goc; xem payload trong [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
