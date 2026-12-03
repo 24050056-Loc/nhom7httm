@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "EcoSort",
+    "slug": "ecosort-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.nhom7.ecosort"
+    },
+    "ios": {
+      "bundleIdentifier": "com.nhom7.ecosort"
+    }
+  }
+}
