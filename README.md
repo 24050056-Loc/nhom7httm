@@ -55,9 +55,9 @@ Kiem tra TypeScript bang `npm run typecheck` trong thu muc `mobile app/`. Backen
 
 ## HMI MQTT cho ESP32
 
-Trang chu `http://localhost:8000/` la HMI theo doi 4 ngan, 9 cam bien, opto va che do van hanh. Mo nut cai dat de cau hinh broker MQTT over WebSocket. ESP32 va HMI can dung cung broker va topic goc; xem payload trong [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
+Trang chu `http://localhost:8000/` la HMI theo doi 4 ro, 5 dau vao, bang tai va ket qua camera. HMI su dung cac topic `/data`, `/alert`, `/trigger`, `/result`, gui lenh `START`/`STOP` qua `/cmd`. Cau hinh broker/topic va payload xem trong [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
 
-Sketch mau nam tai `firmware/esp32_mqtt_hmi.ino` (can PubSubClient, ArduinoJson 6.x va ESP32Servo). Dien Wi-Fi/broker, kiem tra muc logic cam bien va chinh goc servo theo co cau truoc khi nap. GPIO34 tren ESP32 thuong chi la ngo vao; dieu khien bang chuyen dang bi khoa cho den khi relay duoc doi sang GPIO xuat phu hop.
+Sketch ESP32 hien tai nam tai `firmware/ck.ino` (can PubSubClient va ESP32Servo). Sketch goi camera bang MQTT, nhan ket qua phan loai, dem 4 ro, gui canh bao day va nhan lenh START/STOP/RESET. Tren may tinh chay camera, cai `paho-mqtt` roi chay `python webcam_detect.py --mqtt --device 0` tu `phan-loai-rac/`. Dien Wi-Fi/broker va kiem tra muc logic cam bien, goc servo truoc khi nap.
 
 Broker MQTT demo la cong khai, khong co phan quyen rieng cho nhom. Chi dung de thu voi du lieu khong nhay cam; khong ket noi co cau that vao broker cong khai. Truoc khi dieu khien phan cung, dung broker rieng co xac thuc va gioi han quyen publish/subscribe.
 

@@ -87,7 +87,8 @@ export class MqttWebSocketClient {
 
   publish(topic, payload) {
     const id = this.packetId++;
-    const body = concat(mqttString(topic), new Uint8Array([id >> 8, id & 255]), utf8(JSON.stringify(payload)));
+    const content = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    const body = concat(mqttString(topic), new Uint8Array([id >> 8, id & 255]), utf8(content));
     this.send(packet(0x32, body)); // QoS 1
   }
 

@@ -52,10 +52,10 @@
         </section>
 
         <section class="metric-grid" aria-label="Tổng quan thiết bị">
-          <article class="metric-card"><div class="metric-top"><span>CHẾ ĐỘ VẬN HÀNH</span><span class="metric-icon mint">⏵</span></div><div class="metric-value" id="mode-value">—</div><div class="metric-foot"><span class="subtle-dot"></span><span id="mode-subtitle">Chờ ESP32 gửi trạng thái</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>BĂNG CHUYỀN</span><span class="metric-icon mint">⏵</span></div><div class="metric-value" id="mode-value">—</div><div class="metric-foot"><span class="subtle-dot"></span><span id="mode-subtitle">Chờ ESP32 gửi trạng thái</span></div></article>
           <article class="metric-card"><div class="metric-top"><span>RÁC VỪA NHẬN DIỆN</span><span class="metric-icon violet">✳</span></div><div class="metric-value" id="waste-value">Chưa có</div><div class="metric-foot"><span id="waste-confidence">Chờ kết quả từ máy tính</span></div></article>
           <article class="metric-card"><div class="metric-top"><span>TỔNG VẬT THỂ</span><span class="metric-icon amber">▤</span></div><div class="metric-value" id="total-count">0</div><div class="metric-foot"><span>Đếm theo dữ liệu ESP32 gửi lên</span></div></article>
-          <article class="metric-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 9</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 5</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
         </section>
 
         <section class="section-block bins-section">
@@ -65,19 +65,18 @@
 
         <div class="content-grid">
           <section class="panel sensors-panel" id="sensors">
-            <div class="panel-heading"><div><div class="eyebrow">INPUT MONITOR</div><h2>Cảm biến & GPIO</h2></div><span class="count-chip">9 cảm biến</span></div>
+            <div class="panel-heading"><div><div class="eyebrow">INPUT MONITOR</div><h2>Cảm biến & GPIO</h2></div><span class="count-chip">5 đầu vào</span></div>
             <div class="sensor-grid" id="sensor-grid"></div>
-            <div class="opto-row"><div class="sensor-bullet">◉</div><div class="sensor-name"><strong>Opto cách ly</strong><small>Đầu vào đếm/tín hiệu</small></div><span class="gpio-chip">GPIO 15</span><span class="signal-state unknown" id="opto-state">Chưa nhận</span></div>
             <div class="sensor-legend"><span><i class="legend-on"></i> Đang kích hoạt</span><span><i class="legend-off"></i> Bình thường</span><span><i class="legend-unknown"></i> Chưa có dữ liệu</span></div>
           </section>
 
           <section class="panel controls-panel" id="controls">
             <div class="panel-heading"><div><div class="eyebrow">ACTUATOR CONTROL</div><h2>Điều khiển cơ cấu</h2></div><span class="control-lock" id="control-lock">🔒 Chưa kết nối</span></div>
-            <div class="mode-row"><div><strong>Chế độ làm việc</strong><small>Chạy tay cho phép thử từng servo</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>Tự động</button><button id="mode-manual" disabled>Chạy tay</button></div></div>
+            <div class="mode-row"><div><strong>Băng chuyền</strong><small>Gửi START hoặc STOP tới ESP32</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>▶ Chạy</button><button id="mode-manual" disabled>■ Dừng</button></div></div>
             <div class="actuator-status"><div class="actuator-symbol">↗</div><div><strong>Băng chuyền</strong><small id="conveyor-status">Chưa rõ trạng thái</small></div><button class="toggle-button" id="conveyor-toggle" disabled aria-label="Điều khiển băng chuyền"><span></span></button></div>
-            <div class="servo-heading"><strong>Thử servo</strong><small>Chỉ hoạt động ở chế độ chạy tay</small></div>
+            <div class="servo-heading"><strong>Servo phân loại</strong><small>ESP32 tự kích hoạt theo kết quả camera</small></div>
             <div class="servo-list" id="servo-list"></div>
-            <div class="relay-warning"><span>!</span><div><strong>Relay đang khai báo ở GPIO 34</strong><p>GPIO34 trên ESP32 thường chỉ nhận tín hiệu vào, không xuất điều khiển. Đã khóa nút băng chuyền để tránh báo chạy khi relay không thể đóng.</p></div></div>
+            <div class="relay-warning"><span>!</span><div><strong>Hai relay điều khiển cầu H</strong><p>Firmware hiện gửi START/STOP qua MQTT. Đảm bảo đấu đúng relay 1 ở GPIO25 và relay 2 ở GPIO26 như trong sketch.</p></div></div>
           </section>
         </div>
 
@@ -95,10 +94,10 @@
     <div class="dialog-head"><div><div class="eyebrow">MESSAGE BROKER</div><h2>Cấu hình MQTT</h2><p>ESP32 và màn hình HMI phải cùng kết nối một broker.</p></div><button class="icon-button" type="button" id="settings-close" aria-label="Đóng">×</button></div>
     <form id="mqtt-form" class="mqtt-form">
       <label>Địa chỉ WebSocket broker<input id="broker-url" type="url" placeholder="wss://broker.example.com:8884/mqtt" required></label>
-      <div class="form-two"><label>Topic gốc<input id="topic-root" value="nhom7httm/esp32-01" required></label><label>Client ID<input id="client-id" required></label></div>
+      <div class="form-two"><label>Topic gốc<input id="topic-root" value="phanloairac" required></label><label>Client ID<input id="client-id" required></label></div>
       <div class="form-two"><label>Tài khoản <span class="optional">(nếu có)</span><input id="mqtt-user" autocomplete="username"></label><label>Mật khẩu <span class="optional">(nếu có)</span><input id="mqtt-pass" type="password" autocomplete="current-password"></label></div>
-      <div class="broker-hint"><strong>Broker demo:</strong> <code>ws://broker.hivemq.com:8000/mqtt</code> dùng chung công khai, không gửi dữ liệu riêng tư. Để dùng broker riêng, nhập địa chỉ WebSocket và tài khoản do bạn cấu hình.</div>
-      <div class="topic-hint"><strong>Topic:</strong> <code id="topic-preview">nhom7httm/esp32-01/#</code><br><strong>ESP32 gửi:</strong> <code>/status</code>, <code>/sensors</code>, <code>/bins</code>, <code>/event</code><br><strong>HMI gửi lệnh:</strong> <code>/command</code></div>
+      <div class="broker-hint"><strong>Broker mẫu của firmware:</strong> <code>wss://broker.emqx.io:8084/mqtt</code> dùng chung công khai, không gửi dữ liệu riêng tư. Để dùng broker riêng, nhập địa chỉ WebSocket và tài khoản do bạn cấu hình.</div>
+      <div class="topic-hint"><strong>Topic:</strong> <code id="topic-preview">phanloairac/#</code><br><strong>ESP32 gửi:</strong> <code>/trigger</code>, <code>/data</code>, <code>/alert</code>, <code>/result</code><br><strong>HMI gửi:</strong> <code>/cmd</code> với <code>START</code>, <code>STOP</code> hoặc <code>RESET</code></div>
       <div class="dialog-actions"><button type="button" class="button secondary" id="disconnect-btn">Ngắt kết nối</button><button type="submit" class="button primary" id="connect-btn">Kết nối MQTT</button></div>
       <p class="form-message" id="form-message" role="status"></p>
     </form>

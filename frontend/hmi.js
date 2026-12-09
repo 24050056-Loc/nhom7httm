@@ -1,21 +1,27 @@
 (() => {
   'use strict';
 
-  const SENSOR_PINS = { 1: 25, 2: 16, 3: 27, 4: 14, 5: 12, 6: 23, 7: 22, 8: 21, 9: 13 };
+  const INPUTS = {
+    prox: { label: 'Tiệm cận camera', pin: 13 },
+    bin1: { label: 'Cảm biến rổ giấy', pin: 32 },
+    bin2: { label: 'Cảm biến rổ lon', pin: 2 },
+    bin3: { label: 'Cảm biến rổ nhựa', pin: 33 },
+    bin4: { label: 'Cảm biến rổ khác', pin: 23 }
+  };
   const BIN_DEFS = [
     { key: 'plastic', label: 'Nhựa', sub: 'Bao bì · chai · hộp', icon: '♧', color: '#65d9a0', aliases: ['plastic', 'nhua', 'nhựa'] },
     { key: 'can', label: 'Lon', sub: 'Kim loại · lon nhôm', icon: '▣', color: '#f2bd60', aliases: ['can', 'metal', 'lon', 'kim_loai'] },
     { key: 'paper', label: 'Giấy', sub: 'Giấy · bìa · hộp giấy', icon: '▤', color: '#78b9ff', aliases: ['paper', 'giay', 'giấy'] },
     { key: 'mixed', label: 'Hỗn hợp', sub: 'Chưa nhận diện rõ', icon: '◈', color: '#bd9bfa', aliases: ['mixed', 'other', 'hon_hop', 'hỗn hợp'] }
   ];
-  const WASTE_NAMES = { plastic: 'Nhựa', nhua: 'Nhựa', lon: 'Lon', can: 'Lon', metal: 'Lon', paper: 'Giấy', giay: 'Giấy', mixed: 'Hỗn hợp', hon_hop: 'Hỗn hợp', other: 'Hỗn hợp' };
+  const WASTE_NAMES = { plastic: 'Nhựa', nhua: 'Nhựa', lon: 'Lon', can: 'Lon', metal: 'Lon', paper: 'Giấy', giay: 'Giấy', mixed: 'Hỗn hợp', hon_hop: 'Hỗn hợp', other: 'Hỗn hợp', khac: 'Hỗn hợp' };
   const STATUS_NAMES = { normal: 'Bình thường', binh_thuong: 'Bình thường', ok: 'Bình thường', sap_day: 'Sắp đầy', warning: 'Sắp đầy', nearly_full: 'Sắp đầy', full: 'Đầy', day: 'Đầy', error: 'Lỗi', loi: 'Lỗi' };
-  const DEFAULT_URL = 'ws://broker.hivemq.com:8000/mqtt';
+  const DEFAULT_URL = 'wss://broker.emqx.io:8084/mqtt';
   const $ = (id) => document.getElementById(id);
   const state = {
     client: null, connected: false, mode: null, conveyor: null,
-    sensors: Object.fromEntries(Object.keys(SENSOR_PINS).map((n) => [n, null])),
-    opto: null, bins: {}, lastWaste: null, device: 'esp32-01', lastSeen: 0,
+    sensors: Object.fromEntries(Object.keys(INPUTS).map((n) => [n, null])),
+    bins: {}, binFull: { paper: false, can: false, plastic: false, mixed: false }, lastWaste: null, device: 'esp32-rac-camera', lastSeen: 0,
     reportedOnline: null, events: []
   };
 
@@ -48,7 +54,7 @@
       const capacity = Math.max(1, Number(data.capacity ?? data.suc_chua ?? 50));
       const rawPercent = data.percent ?? data.phan_tram_day ?? (received && Number.isFinite(count) ? count / capacity * 100 : null);
       const percent = rawPercent === null ? null : Math.max(0, Math.min(100, Number(rawPercent)));
-      const status = received || data.status || data.trang_thai ? statusName(data.status ?? data.trang_thai, percent ?? 0) : 'Chưa nhận';
+      const status = state.binFull[def.key] ? 'Đầy' : received || data.status || data.trang_thai ? statusName(data.status ?? data.trang_thai, percent ?? 0) : 'Chưa nhận';
       const statusClass = /đầy|lỗi/i.test(status) ? 'full' : /sắp/i.test(status) ? 'warn' : '';
       return `<article class="bin-card" style="--bin-color:${def.color}">
         <div class="bin-head"><div class="bin-name"><span class="bin-symbol">${def.icon}</span><span><strong>${def.label}</strong><small>${def.sub}</small></span></div><span class="bin-state ${statusClass}">${esc(status)}</span></div>
@@ -61,34 +67,29 @@
   }
 
   function renderSensors() {
-    $('sensor-grid').innerHTML = Object.entries(SENSOR_PINS).map(([number, pin]) => {
-      const value = state.sensors[number];
+    $('sensor-grid').innerHTML = Object.entries(INPUTS).map(([id, input], index) => {
+      const value = state.sensors[id];
       const active = value !== null && isActive(value);
       const unknown = value === null;
-      return `<div class="sensor-card ${active ? 'active' : ''}"><span class="sensor-number">${number}</span><span class="sensor-name"><strong>Cảm biến ${number}</strong><small>${unknown ? 'Đang chờ tín hiệu' : active ? 'Đầu vào đang tác động' : 'Không phát hiện'}</small></span><span class="gpio-chip">GPIO ${pin}</span><span class="signal-state ${unknown ? 'unknown' : active ? 'on' : ''}">${unknown ? 'Chưa nhận' : active ? 'Kích hoạt' : 'Bình thường'}</span></div>`;
+      return `<div class="sensor-card ${active ? 'active' : ''}"><span class="sensor-number">${index + 1}</span><span class="sensor-name"><strong>${input.label}</strong><small>${unknown ? 'Đang chờ tín hiệu' : active ? 'Đầu vào đang tác động' : 'Không phát hiện'}</small></span><span class="gpio-chip">GPIO ${input.pin}</span><span class="signal-state ${unknown ? 'unknown' : active ? 'on' : ''}">${unknown ? 'Chưa nhận' : active ? 'Kích hoạt' : 'Bình thường'}</span></div>`;
     }).join('');
     const known = Object.values(state.sensors).filter((v) => v !== null);
     $('active-sensors').textContent = known.filter(isActive).length;
-    $('sensor-summary').textContent = known.length ? `${known.length}/9 cảm biến có dữ liệu` : 'Chưa nhận trạng thái cảm biến';
-    const opto = $('opto-state');
-    opto.className = `signal-state ${state.opto === null ? 'unknown' : isActive(state.opto) ? 'on' : ''}`;
-    opto.textContent = state.opto === null ? 'Chưa nhận' : isActive(state.opto) ? 'Kích hoạt' : 'Bình thường';
+    $('sensor-summary').textContent = known.length ? `${known.length}/5 đầu vào có dữ liệu` : 'Chưa nhận trạng thái đầu vào';
   }
 
   function renderControls() {
-    const manual = state.mode === 'manual';
-    $('mode-value').textContent = state.mode === 'auto' ? 'Tự động' : manual ? 'Chạy tay' : '—';
-    $('mode-subtitle').textContent = state.mode ? (manual ? 'Có thể thử servo' : 'Phân loại theo kết quả nhận diện') : 'Chờ ESP32 gửi trạng thái';
-    $('mode-auto').classList.toggle('selected', state.mode === 'auto' || !state.mode);
-    $('mode-manual').classList.toggle('selected', manual);
+    const running = state.conveyor === true;
+    $('mode-value').textContent = state.conveyor === null ? '—' : running ? 'Đang chạy' : 'Đã dừng';
+    $('mode-subtitle').textContent = state.conveyor === null ? 'Chờ bản tin MQTT /data' : running ? 'Băng chuyền đang hoạt động' : 'Băng chuyền đang dừng';
+    $('mode-auto').classList.toggle('selected', running);
+    $('mode-manual').classList.toggle('selected', state.conveyor === false);
     $('mode-auto').disabled = !state.connected;
     $('mode-manual').disabled = !state.connected;
-    $('control-lock').textContent = !state.connected ? '🔒 Chưa kết nối MQTT' : !manual ? '🔒 Chuyển sang chạy tay để thử' : '● Có thể điều khiển servo';
-    document.querySelectorAll('.servo-button').forEach((button) => { button.disabled = !state.connected || !manual; });
-    // GPIO34 is input-only on the classic ESP32. Keep this control locked until the wiring is remapped.
-    $('conveyor-toggle').disabled = true;
+    $('control-lock').textContent = !state.connected ? '🔒 Chưa kết nối MQTT' : '● Gửi START / STOP qua MQTT';
+    $('conveyor-toggle').disabled = !state.connected;
     $('conveyor-toggle').classList.toggle('on', state.conveyor === true);
-    $('conveyor-status').textContent = state.conveyor === null ? 'Chưa nhận trạng thái · relay GPIO34 cần sửa' : state.conveyor ? 'ESP32 báo đang chạy · relay GPIO34 cần sửa' : 'ESP32 báo đã dừng · relay GPIO34 cần sửa';
+    $('conveyor-status').textContent = state.conveyor === null ? 'Chờ ESP32 gửi trạng thái' : running ? 'ESP32 báo đang chạy' : 'ESP32 báo đã dừng';
   }
 
   function renderWaste() {
@@ -131,12 +132,47 @@
   }
 
   function handlePayload(topic, payload) {
+    if (topic.endsWith('/result') || topic.endsWith('/trigger')) {
+      state.lastSeen = Date.now();
+      const value = payload.trim();
+      if (topic.endsWith('/result')) {
+        state.lastWaste = { type: value };
+        renderWaste();
+        addEvent('Camera phân loại', `Kết quả: ${wasteName(value)}`, state.device);
+      } else {
+        addEvent('Đã kích hoạt camera', value === 'DETECT' ? 'ESP32 yêu cầu chụp ảnh và nhận diện.' : value, state.device);
+      }
+      renderConnection();
+      return;
+    }
     let message;
     try { message = JSON.parse(payload); }
     catch { addEvent('Bản tin không phải JSON', payload.slice(0, 100), topic); return; }
     if (!message || typeof message !== 'object') return;
     state.lastSeen = Date.now();
 
+    if (topic.endsWith('/data')) {
+      const countMap = { paper: message.ro1_giay, can: message.ro2_lon, plastic: message.ro3_nhua, mixed: message.ro4_khac };
+      for (const [key, count] of Object.entries(countMap)) {
+        if (count !== undefined) state.bins[key] = { ...(state.bins[key] || {}), count: Number(count), capacity: 50 };
+      }
+      if (message.conveyor !== undefined) state.conveyor = ['ON', 'RUNNING', 'TRUE', '1'].includes(String(message.conveyor).toUpperCase());
+      if (message.last_item) state.lastWaste = { type: message.last_item };
+      const sensors = { prox: message.prox_1, bin1: message.ro1_sensor, bin2: message.ro2_sensor, bin3: message.ro3_sensor, bin4: message.ro4_sensor };
+      Object.entries(sensors).forEach(([key, value]) => { if (value !== undefined) state.sensors[key] = value; });
+      state.lastSeen = Date.now();
+      state.device = message.device ?? state.device;
+      renderBins(); renderSensors(); renderWaste(); renderControls(); renderConnection();
+      return;
+    }
+    if (topic.endsWith('/alert')) {
+      const fullMap = { paper: message.ro1_full, can: message.ro2_full, plastic: message.ro3_full, mixed: message.ro4_full };
+      Object.entries(fullMap).forEach(([key, value]) => { if (value !== undefined) state.binFull[key] = Boolean(value); });
+      state.lastSeen = Date.now();
+      renderBins(); renderConnection();
+      Object.entries(fullMap).forEach(([key, value]) => { if (value) addEvent('Cảnh báo thùng đầy', `Ngăn ${BIN_DEFS.find((bin) => bin.key === key)?.label || key} cần được dọn.`, state.device); });
+      return;
+    }
     if (topic.endsWith('/status') || topic.endsWith('/telemetry')) {
       state.device = message.device ?? message.device_id ?? message.ma_thiet_bi ?? state.device;
       if (message.online !== undefined) state.reportedOnline = Boolean(message.online);
@@ -185,17 +221,16 @@
   }
 
   function renderServoButtons() {
-    $('servo-list').innerHTML = [1, 2, 3].map((number) => `<button class="servo-button" data-servo="${number}" disabled>Thử servo ${number}<span>GPIO ${[19, 18, 17][number - 1]} · phân loại</span></button>`).join('');
-    document.querySelectorAll('.servo-button').forEach((button) => button.addEventListener('click', () => sendCommand({ command: 'move_servo', servo: Number(button.dataset.servo), target: 'sort' })));
+    $('servo-list').innerHTML = [1, 2, 3].map((number) => `<div class="servo-button">Servo ${number}<span>GPIO ${[22, 21, 4][number - 1]} · tự động</span></div>`).join('');
   }
 
   function sendCommand(command) {
     if (!state.connected || !state.client) return;
     const root = $('topic-root').value.trim().replace(/\/+$/, '');
-    const payload = { ...command, request_id: (window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`), timestamp: new Date().toISOString() };
-    state.client.publish(`${root}/command`, JSON.stringify(payload), { qos: 1, retain: false }, (error) => {
+    const mqttCommand = typeof command === 'string' ? command : command.command;
+    state.client.publish(`${root}/cmd`, mqttCommand, { qos: 1, retain: false }, (error) => {
       if (error) addEvent('Lỗi gửi lệnh', error.message, 'HMI');
-      else addEvent('Đã gửi lệnh', command.command, 'HMI');
+      else addEvent('Đã gửi lệnh', mqttCommand, 'HMI');
     });
   }
 
@@ -232,8 +267,8 @@
   function initDialog() {
     const dialog = $('mqtt-dialog');
     const saved = JSON.parse(localStorage.getItem('ecosort-mqtt') || '{}');
-    $('broker-url').value = saved.url || DEFAULT_URL;
-    $('topic-root').value = saved.root || 'nhom7httm/esp32-01';
+    $('broker-url').value = saved.url && saved.url !== 'ws://broker.hivemq.com:8000/mqtt' ? saved.url : DEFAULT_URL;
+    $('topic-root').value = saved.root && saved.root !== 'nhom7httm/esp32-01' ? saved.root : 'phanloairac';
     $('client-id').value = saved.clientId || `hmi-${Math.random().toString(16).slice(2, 10)}`;
     $('mqtt-user').value = saved.username || '';
     $('topic-root').addEventListener('input', () => { $('topic-preview').textContent = `${$('topic-root').value.replace(/\/+$/, '')}/#`; });
@@ -257,8 +292,9 @@
   function init() {
     $('clock').textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false });
     setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false }); renderConnection(); }, 1000);
-    $('mode-auto').addEventListener('click', () => sendCommand({ command: 'set_mode', mode: 'auto' }));
-    $('mode-manual').addEventListener('click', () => sendCommand({ command: 'set_mode', mode: 'manual' }));
+    $('mode-auto').addEventListener('click', () => sendCommand('START'));
+    $('mode-manual').addEventListener('click', () => sendCommand('STOP'));
+    $('conveyor-toggle').addEventListener('click', () => sendCommand(state.conveyor ? 'STOP' : 'START'));
     $('clear-events').addEventListener('click', () => { state.events = []; $('event-list').innerHTML = '<tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr>'; });
     renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderConnection(); initDialog();
   }
