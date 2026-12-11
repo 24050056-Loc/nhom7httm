@@ -4,7 +4,7 @@
 #include <WiFi.h>
 
 // ==================== 1. CẤU HÌNH WI-FI (BẮT BUỘC 2.4GHz) ====================
-const char *WIFI_SSID = "BDU - Smart lab 2.4GHZ";
+const char *WIFI_SSID = "BDU - Smart Lab 2.4 GHZ";
 const char *WIFI_PASSWORD = "Fira@2024";
 
 // ==================== 2. CẤU HÌNH MQTT ====================
@@ -35,7 +35,7 @@ const char *BIN_BACKEND_CODES[4] = {"giay", "lon", "nhua", "hon_hop"};
 // ====================
 const int PIN_PROX_1 = 13; // Tiệm cận 1 (đặt dưới Camera)
 const int BIN_PINS[4] = {
-    32, 2, 33, 23}; // Rổ 1 (Giấy), Rổ 2 (Lon), Rổ 3 (Nhựa), Rổ 4 (Khác)
+    32, 19, 33, 23}; // Rổ 1 (Giấy: 32), Rổ 2 (Lon: 19 - tránh GPIO 2), Rổ 3 (Nhựa: 33), Rổ 4 (Khác: 23)
 const int SERVO_PINS[3] = {22, 21,
                            4}; // Servo 1 (Giấy), Servo 2 (Lon), Servo 3 (Nhựa)
 const int PIN_RELAY_1 = 25;    // Relay 1 (COM1 nối motor)
@@ -47,8 +47,10 @@ const int PIN_RELAY_2 = 26;    // Relay 2 (COM2 nối motor)
 #define RELAY_OFF HIGH      // Ngược lại với RELAY_ON
 #define MOTOR_REVERSE false // Đổi thành true nếu băng tải chạy ngược chiều
 
-#define SERVO_HOME_ANGLE 0  // Góc chờ ban đầu
-#define SERVO_PUSH_ANGLE 75 // Góc quay ngang 75 độ khi phân loại
+#define SERVO_HOME_ANGLE 0 // Góc chờ ban đầu
+const int SERVO_PUSH_ANGLES[3] = {55, 55,
+                                  70}; // Góc quay ngang từng Servo: Servo 1
+                                       // (55°), Servo 2 (55°), Servo 3 (70°)
 
 #define CAMERA_SETTLE_MS                                                       \
   300UL // Đợi 0.3s sau khi dừng băng tải để vật đứng hẳn rồi mới chụp
@@ -71,7 +73,7 @@ PubSubClient mqttClient(espClient);
 Servo servos[3];
 
 enum SystemState {
-  SYS_RUNNING, // Băng tải đang chạy bình thường, chờ vật tại Tiệm cận 1
+  SYS_RUNNING,     // Băng tải đang chạy bình thường, chờ vật tại Tiệm cận 1
   SYS_WAIT_CAMERA, // Băng tải dừng, đã thấy vật -> gửi DETECT và chờ kết quả từ
                    // Camera
   SYS_SERVO_SETTLE // Đã mở Servo 75 độ -> chờ 0.3s ổn định trước khi chạy lại
@@ -177,27 +179,27 @@ void applyCameraResult(String label, unsigned long now) {
 
   if (label == "giay" || label == "paper" || label == "cuc giay") {
     lastItemLabel = "giay";
-    servos[0].write(SERVO_PUSH_ANGLE);
+    servos[0].write(SERVO_PUSH_ANGLES[0]);
     servoWaitingBin[0] = true;
     Serial.printf(
         "[CAMERA] Nhan dien: GIAY -> Mo Servo 1 (%d do), cho roi vao Ro 1.\n",
-        SERVO_PUSH_ANGLE);
+        SERVO_PUSH_ANGLES[0]);
   } else if (label == "lon" || label == "can" || label == "metal" ||
              label == "lon nuoc") {
     lastItemLabel = "lon";
-    servos[1].write(SERVO_PUSH_ANGLE);
+    servos[1].write(SERVO_PUSH_ANGLES[1]);
     servoWaitingBin[1] = true;
     Serial.printf(
         "[CAMERA] Nhan dien: LON -> Mo Servo 2 (%d do), cho roi vao Ro 2.\n",
-        SERVO_PUSH_ANGLE);
+        SERVO_PUSH_ANGLES[1]);
   } else if (label == "nhua" || label == "plastic" || label == "cap" ||
              label == "nap chai nhua") {
     lastItemLabel = "nhua";
-    servos[2].write(SERVO_PUSH_ANGLE);
+    servos[2].write(SERVO_PUSH_ANGLES[2]);
     servoWaitingBin[2] = true;
     Serial.printf(
         "[CAMERA] Nhan dien: NHUA -> Mo Servo 3 (%d do), cho roi vao Ro 3.\n",
-        SERVO_PUSH_ANGLE);
+        SERVO_PUSH_ANGLES[2]);
   } else {
     lastItemLabel = "khac";
     Serial.println(
@@ -448,16 +450,6 @@ void processBins(unsigned long now) {
                              (now - binInactiveSince[b] >= BIN_RELEASE_MS);
 
     if (binConfirmedActive) {
-      // Rổ 1 (Giấy), Rổ 2 (Lon), Rổ 3 (Nhựa): Vật rơi vào rổ -> trả Servo tương
-      // ứng về 0 độ
-      if (b < 3 && servoWaitingBin[b] &&
-          (now - conveyorResumedAt >= BIN_GUARD_DELAY_MS)) {
-        servos[b].write(SERVO_HOME_ANGLE);
-        servoWaitingBin[b] = false;
-        Serial.printf("[RO %d] Vat da roi vao ro -> Servo %d quay ve %d do.\n",
-                      b + 1, b + 1, SERVO_HOME_ANGLE);
-      }
-
       // Đếm số lượng rác rơi vào cả 4 rổ (bao gồm Rổ 4 nhận vật khác)
       if (!binBlocked[b]) {
         binBlocked[b] = true;
@@ -466,6 +458,19 @@ void processBins(unsigned long now) {
         dataChanged = true;
         enqueueBackendDrop(b);
         Serial.printf("[RO %d] Tong so rac: %lu\n", b + 1, binCount[b]);
+
+        // Rổ 1 (Giấy), Rổ 2 (Lon), Rổ 3 (Nhựa): Chỉ trả Servo về 0 độ khi
+        // băng tải đã chạy lại và có vật MỚI rơi vào rổ (tránh đóng ngay nếu
+        // cảm biến đang bị kẹt mức LOW, đặc biệt trên GPIO 2).
+        if (b < 3 && servoWaitingBin[b] && sysState == SYS_RUNNING &&
+            conveyorRunning &&
+            (now - conveyorResumedAt >= BIN_GUARD_DELAY_MS)) {
+          servos[b].write(SERVO_HOME_ANGLE);
+          servoWaitingBin[b] = false;
+          Serial.printf(
+              "[RO %d] Vat da roi vao ro -> Servo %d quay ve %d do.\n", b + 1,
+              b + 1, SERVO_HOME_ANGLE);
+        }
       }
 
       // Bị che liên tục quá 10 giây -> Cảnh báo đầy rác

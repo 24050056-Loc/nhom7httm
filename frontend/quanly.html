@@ -1,60 +1,840 @@
 <!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Phân loại rác - Nhóm 7</title>
-<style>
-:root{--bg:#f4f6f5;--card:#fff;--tx:#1d2b24;--mu:#6b7a72;--g:#2e7d4f;--y:#e0a100;--r:#c62828;--bd:#dde4e0}
-@media(prefers-color-scheme:dark){:root{--bg:#141a17;--card:#1e2723;--tx:#e6eee9;--mu:#93a39a;--bd:#2f3b35}}
-*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
-header{background:var(--g);color:#fff;padding:14px 18px;font-weight:600}
-nav{display:flex;gap:6px;padding:10px 14px;overflow-x:auto}
-nav button,.btn{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:8px 14px;border-radius:8px;cursor:pointer}
-nav button.on{background:var(--g);color:#fff;border-color:var(--g)}
-main{padding:0 14px 30px;max-width:1000px;margin:auto}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
-.bar{height:10px;background:var(--bd);border-radius:6px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%}
-.tag{font-size:12px;padding:2px 8px;border-radius:10px;color:#fff}
-input{padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)}
-table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--bd);text-align:left}
-.mu{color:var(--mu);font-size:13px}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-</style></head><body>
-<header>Hệ thống phân loại rác và bảo vệ môi trường</header>
-<nav id="nav"></nav><main id="m"></main>
-<script>
-const TABS={thung:'Trạng thái thùng',canhbao:'Cảnh báo',diem:'Điểm thu gom',thongke:'Thống kê',test:'Thử bỏ rác'};
-const MAU={binh_thuong:'#2e7d4f',sap_day:'#e0a100',day:'#c62828',loi:'#6b7a72'};
-const TEN={binh_thuong:'Bình thường',sap_day:'Sắp đầy',day:'Đầy',loi:'Lỗi'};
-let tab='thung';
-const api=async(u,o)=>{const r=await fetch('/api/'+u,o);if(!r.ok)throw new Error((await r.json()).detail||r.status);return r.json()};
-const send=(m,u,b)=>api(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const fmt=t=>t?new Date(t).toLocaleString('vi-VN'):'';
-function nav(){document.getElementById('nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button class="${k==tab?'on':''}" onclick="go('${k}')">${v}</button>`).join('')}
-function go(t){tab=t;nav();draw()}
-const V={
- async thung(){const [t,u]=await Promise.all([api('thung'),api('uu-tien')]);
-  return `<h3>Các thùng</h3><div class="grid">${t.map(x=>`<div class="card"><b>${esc(x.loai_rac)}</b> <span class="mu">${esc(x.diem_thu_gom)}</span>
-  <div class="bar"><i style="width:${Math.min(x.phan_tram_day,100)}%;background:${MAU[x.trang_thai]}"></i></div>
-  ${x.so_luong}/${x.suc_chua} (${x.phan_tram_day}%) <span class="tag" style="background:${MAU[x.trang_thai]}">${TEN[x.trang_thai]}</span>
-  <div class="row"><button class="btn" onclick="don(${x.thung_id})">Đã dọn thùng</button></div></div>`).join('')}</div>
-  <h3>Thùng cần dọn trước</h3><div class="card">${u.length?u.map((x,i)=>`${i+1}. ${esc(x.loai_rac)} - ${esc(x.diem_thu_gom)}: ${x.phan_tram_day}%`).join('<br>'):'<span class="mu">Chưa có thùng nào có rác</span>'}</div>`},
- async canhbao(){const c=await api('canh-bao');
-  return `<h3>Cảnh báo chưa xử lý</h3><div class="card">${c.length?`<table>${c.map(x=>`<tr><td>${fmt(x.tao_luc)}</td><td>${esc(x.diem||'')} ${esc(x.loai_rac||'')}</td><td>${esc(x.noi_dung)}</td></tr>`).join('')}</table>`:'<span class="mu">Không có cảnh báo</span>'}</div>
-  <p class="mu">Cảnh báo tự đóng khi nhân viên bấm "Đã dọn thùng".</p>`},
- async diem(){const d=await api('diem-thu-gom');
-  return `<h3>Điểm thu gom</h3><div class="row"><input id="dt" placeholder="Tên điểm"><input id="dv" placeholder="Vị trí"><button class="btn" onclick="themDiem()">Thêm điểm</button></div>
-  <div class="card"><table><tr><th>#</th><th>Tên</th><th>Vị trí</th><th>Hoạt động</th><th></th></tr>${d.map(x=>`<tr><td>${x.id}</td><td>${esc(x.ten)}</td><td>${esc(x.vi_tri)}</td><td>${x.hoat_dong?'Có':'Tắt'}</td>
-  <td><button class="btn" onclick="suaDiem(${x.id},'${esc(x.ten).replace(/'/g,'')}','${esc(x.vi_tri).replace(/'/g,'')}',${!x.hoat_dong})">${x.hoat_dong?'Tắt':'Bật'}</button></td></tr>`).join('')}</table></div>`},
- async thongke(){const s=await api('thong-ke?so_ngay=7');const mx=Math.max(1,...s.map(x=>+x.so_luong));
-  return `<h3>Số rác 7 ngày gần đây</h3><div class="card">${s.length?s.map(x=>`<div class="row" style="align-items:center;margin:4px 0"><span style="width:90px" class="mu">${String(x.ngay).slice(0,10)}</span><span style="width:90px">${esc(x.loai_rac)}</span>
-  <div class="bar" style="flex:1;margin:0"><i style="width:${x.so_luong/mx*100}%;background:var(--g)"></i></div><b>${x.so_luong}</b></div>`).join(''):'<span class="mu">Chưa có dữ liệu</span>'}</div>`},
- async test(){return `<h3>Thử bỏ rác (giả lập ESP32)</h3><p class="mu">Gửi một món rác vào điểm thu gom số 1 để kiểm tra cả hệ thống.</p>
-  <div class="row">${[['nhua','Nhựa'],['lon','Lon'],['giay','Giấy'],['','Không nhận ra']].map(([k,v])=>`<button class="btn" onclick="boRac('${k}')">${v}</button>`).join('')}</div><div id="kq" class="mu"></div>`}
-};
-async function draw(){try{document.getElementById('m').innerHTML=await V[tab]()}catch(e){document.getElementById('m').innerHTML=`<div class="card">Lỗi: ${esc(e.message)}</div>`}}
-async function don(i){await send('POST',`thung/${i}/don`);draw()}
-async function themDiem(){const t=dt.value.trim();if(!t)return;await send('POST','diem-thu-gom',{ten:t,vi_tri:dv.value});draw()}
-async function suaDiem(i,t,v,h){await send('PUT','diem-thu-gom/'+i,{ten:t,vi_tri:v,hoat_dong:h});draw()}
-async function boRac(k){try{const r=await send('POST','bo-rac',{diem_id:1,loai_ma:k||null,do_tin_cay:.9});kq.textContent='Đã gửi, thùng số '+r.thung_id+': '+TEN[r.trang_thai]}catch(e){kq.textContent='Lỗi: '+e.message}}
-nav();draw();setInterval(()=>{if(tab!='test'&&!document.activeElement.matches('input'))draw()},5000);
-</script></body></html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafafa">
+  <title>EcoSort | Quản lý &amp; Thống kê</title>
+  <link rel="stylesheet" href="/static/hmi.css">
+  <style>
+    /* ==================== QUẢN LÝ & THỐNG KÊ STYLES ==================== */
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 6px;
+      margin-bottom: 22px;
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      backdrop-filter: blur(12px);
+      width: fit-content;
+      max-width: 100%;
+    }
+    .tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(9, 9, 11, 0.04); }
+    .tab-btn.on {
+      background: #09090b;
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(9, 9, 11, 0.16);
+    }
+    .tab-badge {
+      font: 10px var(--mono);
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(239, 68, 68, 0.14);
+      color: #dc2626;
+      font-weight: 600;
+    }
+    .tab-btn.on .tab-badge {
+      background: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+    }
+
+    .section-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 24px 0 14px;
+    }
+    .section-title-row:first-child { margin-top: 0; }
+    .section-title-row h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .section-title-row small {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    /* Bin grid & cards */
+    .ql-bin-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .ql-bin-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .ql-bin-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .ql-bin-id {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ql-bin-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 16px;
+      font-weight: 700;
+      flex: none;
+      background: color-mix(in srgb, var(--c, #10b981) 12%, transparent);
+      color: var(--c, #10b981);
+      border: 1px solid color-mix(in srgb, var(--c, #10b981) 26%, transparent);
+    }
+    .ql-bin-id strong { display: block; font-size: 14px; color: var(--text); }
+    .ql-bin-id small { display: block; font-size: 12px; color: var(--muted); }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .status-pill::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .st-ok   { background: #ecfdf5; color: #047857; border: 1px solid rgba(16, 185, 129, 0.25); }
+    .st-warn { background: #fffbeb; color: #b45309; border: 1px solid rgba(217, 119, 6, 0.28); }
+    .st-full { background: #fef2f2; color: #b91c1c; border: 1px solid rgba(239, 68, 68, 0.28); }
+    .st-err  { background: #f4f4f5; color: #52525b; border: 1px solid var(--line); }
+
+    .ql-bin-metrics {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ql-bin-metrics strong {
+      font: 700 22px var(--mono);
+      letter-spacing: -0.03em;
+    }
+    .ql-bin-metrics span { color: var(--muted); font-size: 12px; }
+    .ql-pct {
+      font: 600 13px var(--mono);
+      color: var(--text);
+    }
+
+    .ql-bar {
+      height: 8px;
+      border-radius: 999px;
+      background: #e4e4e7;
+      overflow: hidden;
+    }
+    .ql-bar > i {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid var(--line);
+      background: #ffffff;
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .btn:hover { border-color: var(--line-hover); background: #f4f4f5; }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary {
+      background: #09090b;
+      color: #ffffff;
+      border-color: #09090b;
+    }
+    .btn-primary:hover { background: #27272a; border-color: #27272a; }
+    .btn-mint {
+      background: #ecfdf5;
+      color: #047857;
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+    .btn-mint:hover { background: #d1fae5; border-color: #10b981; }
+    .btn-danger {
+      background: #fef2f2;
+      color: #b91c1c;
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+    .btn-danger:hover { background: #fee2e2; border-color: #ef4444; }
+    .btn-full { width: 100%; }
+
+    /* Panel / Card / Table */
+    .panel-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .priority-list {
+      display: grid;
+      gap: 10px;
+    }
+    .priority-item {
+      display: grid;
+      grid-template-columns: 32px minmax(150px, 1.2fr) 1fr auto;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #ffffff;
+    }
+    .rank-num {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      font: 700 12px var(--mono);
+      background: #f4f4f5;
+      color: #18181b;
+    }
+    .priority-item:first-child .rank-num { background: #fef2f2; color: #dc2626; }
+    .priority-item:nth-child(2) .rank-num { background: #fffbeb; color: #d97706; }
+
+    .data-table-wrap { overflow-x: auto; }
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    table.data-table th {
+      text-align: left;
+      font: 600 11px var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    table.data-table td {
+      padding: 12px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: middle;
+    }
+    table.data-table tr:last-child td { border-bottom: none; }
+    table.data-table tbody tr:hover td { background: rgba(9, 9, 11, 0.02); }
+
+    /* Form row */
+    .form-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .ql-input {
+      flex: 1 1 200px;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #ffffff;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.18s, box-shadow 0.18s;
+    }
+    .ql-input:focus {
+      border-color: #9333ea;
+      box-shadow: 0 0 0 3px rgba(147, 51, 234, 0.12);
+    }
+
+    /* Stats chart */
+    .stat-rows { display: grid; gap: 10px; }
+    .stat-row {
+      display: grid;
+      grid-template-columns: 96px 104px 1fr 48px;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: #ffffff;
+      border: 1px solid var(--line);
+    }
+    .stat-date { font: 12px var(--mono); color: var(--muted); }
+    .stat-label { font-weight: 600; font-size: 13px; }
+    .stat-val { font: 700 13px var(--mono); text-align: right; }
+
+    /* Test waste buttons */
+    .test-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .test-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 18px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.2s ease;
+    }
+    .test-btn:hover {
+      border-color: var(--c, #9333ea);
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px rgba(9, 9, 11, 0.06);
+    }
+    .test-btn strong { font-size: 15px; color: var(--text); }
+    .test-btn small { font-size: 12px; color: var(--muted); }
+    .test-result {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      border: 1px solid var(--line);
+      background: #ffffff;
+      color: var(--muted);
+    }
+    .test-result.ok { background: #ecfdf5; border-color: rgba(16, 185, 129, 0.3); color: #065f46; }
+    .test-result.err { background: #fef2f2; border-color: rgba(239, 68, 68, 0.3); color: #991b1b; }
+
+    /* Empty & error state */
+    .empty-box {
+      text-align: center;
+      padding: 36px 20px;
+      color: var(--muted);
+    }
+    .empty-box .empty-ico {
+      font-size: 28px;
+      margin-bottom: 8px;
+      opacity: 0.7;
+    }
+    .empty-box strong { display: block; color: var(--text); margin-bottom: 4px; }
+    .error-banner {
+      padding: 16px 18px;
+      border-radius: 12px;
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      background: #fef2f2;
+      color: #991b1b;
+      font-size: 13px;
+    }
+    .error-banner strong { display: block; margin-bottom: 4px; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 50;
+      padding: 11px 16px;
+      border-radius: 10px;
+      background: #09090b;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.err { background: #b91c1c; }
+
+    /* Responsive adjustments */
+    @media (max-width: 960px) {
+      .sidebar { display: none; }
+      .main-content { margin-left: 0; }
+      .topbar, .page-wrap { padding-left: 16px; padding-right: 16px; }
+      .page-heading { flex-direction: column; align-items: flex-start; }
+      .priority-item { grid-template-columns: 28px 1fr auto; }
+      .priority-item .ql-bar { grid-column: 1 / -1; }
+      .stat-row { grid-template-columns: 84px 86px 1fr 40px; gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="magic-dot-bg" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="EcoSort trang chủ">
+        <span class="brand-mark">E</span>
+        <span><strong>ecosort</strong><small>CONTROL SYSTEM</small></span>
+      </a>
+
+      <div class="side-label">ĐIỀU KHIỂN</div>
+      <a class="side-link" href="/"><span class="side-icon">◫</span> Tổng quan HMI</a>
+
+      <div class="side-divider"></div>
+      <div class="side-label">QUẢN LÝ &amp; THỐNG KÊ</div>
+      <a class="side-link active" href="#thung" data-tab="thung"><span class="side-icon">▤</span> Trạng thái thùng</a>
+      <a class="side-link" href="#canhbao" data-tab="canhbao"><span class="side-icon">!</span> Cảnh báo đầy</a>
+      <a class="side-link" href="#diem" data-tab="diem"><span class="side-icon">◎</span> Điểm thu gom</a>
+      <a class="side-link" href="#thongke" data-tab="thongke"><span class="side-icon">▦</span> Thống kê 7 ngày</a>
+      <a class="side-link" href="#test" data-tab="test"><span class="side-icon">▶</span> Thử bỏ rác</a>
+
+      <div class="sidebar-bottom">
+        <div class="project-badge">
+          <span class="live-dot"></span>
+          <div><strong>NHÓM 7 · 27TH02</strong><small>CK-E02 · INF1203</small></div>
+        </div>
+        <small class="sidebar-credit">Giảng viên: ThS. Dương Anh Tuấn</small>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="breadcrumb">
+          <a href="/">Hệ thống</a><b>/</b><strong>Quản lý &amp; thống kê</strong>
+        </div>
+        <div class="topbar-right">
+          <span class="clock" id="clock">--:--:--</span>
+          <span class="connection-pill" id="api-pill"><i></i><span id="api-label">Đang kết nối API…</span></span>
+          <button class="icon-button" id="refresh-btn" title="Làm mới dữ liệu" aria-label="Làm mới dữ liệu">↻</button>
+        </div>
+      </header>
+
+      <div class="page-wrap">
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> WASTE MANAGEMENT CONSOLE</div>
+            <h1>Quản lý &amp; Thống kê</h1>
+            <p>Theo dõi mức đầy thùng rác, cảnh báo cần thu gom, điểm đặt thiết bị và báo cáo 7 ngày.</p>
+          </div>
+          <a class="btn" href="/">← Quay lại HMI vận hành</a>
+        </section>
+
+        <section class="metric-grid" aria-label="Tổng quan nhanh">
+          <article class="metric-card magic-card">
+            <div class="metric-top"><span>TỔNG SỐ THÙNG</span><span class="metric-icon blue">▤</span></div>
+            <div class="metric-value" id="kpi-bins">—</div>
+            <div class="metric-foot"><span>Đang theo dõi trong cơ sở dữ liệu</span></div>
+          </article>
+          <article class="metric-card magic-card">
+            <div class="metric-top"><span>TỔNG LƯỢNG RÁC</span><span class="metric-icon mint">✳</span></div>
+            <div class="metric-value" id="kpi-items">—</div>
+            <div class="metric-foot"><span>Số vật thể hiện có trong các thùng</span></div>
+          </article>
+          <article class="metric-card magic-card">
+            <div class="metric-top"><span>THÙNG CẦN DỌN</span><span class="metric-icon amber">!</span></div>
+            <div class="metric-value" id="kpi-need">—</div>
+            <div class="metric-foot"><span>Sắp đầy hoặc đã đầy</span></div>
+          </article>
+          <article class="metric-card magic-card">
+            <div class="metric-top"><span>CẢNH BÁO CHƯA XỬ LÝ</span><span class="metric-icon violet">⌁</span></div>
+            <div class="metric-value" id="kpi-alerts">—</div>
+            <div class="metric-foot"><span>Tự động đóng khi bấm "Đã dọn thùng"</span></div>
+          </article>
+        </section>
+
+        <nav class="tab-bar" id="nav" aria-label="Chuyển mục quản lý"></nav>
+
+        <section id="m"></section>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const TABS = {
+      thung:   { label: 'Trạng thái thùng', icon: '▤' },
+      canhbao: { label: 'Cảnh báo',         icon: '!' },
+      diem:    { label: 'Điểm thu gom',     icon: '◎' },
+      thongke: { label: 'Thống kê 7 ngày',  icon: '▦' },
+      test:    { label: 'Thử bỏ rác',       icon: '▶' }
+    };
+
+    const STATUS_META = {
+      binh_thuong: { label: 'Bình thường', cls: 'st-ok',   color: '#10b981' },
+      sap_day:     { label: 'Sắp đầy',     cls: 'st-warn', color: '#d97706' },
+      day:         { label: 'Đầy',         cls: 'st-full', color: '#ef4444' },
+      loi:         { label: 'Lỗi',         cls: 'st-err',  color: '#71717a' }
+    };
+
+    function wasteMeta(name) {
+      const s = String(name ?? '').toLowerCase();
+      if (s.includes('nhựa') || s.includes('nhua') || s.includes('plastic')) return { icon: '♧', color: '#10b981' };
+      if (s.includes('lon') || s.includes('kim') || s.includes('can'))       return { icon: '▣', color: '#d97706' };
+      if (s.includes('giấy') || s.includes('giay') || s.includes('paper'))   return { icon: '▤', color: '#0284c7' };
+      return { icon: '◈', color: '#9333ea' };
+    }
+
+    let tab = 'thung';
+    let unreadAlerts = 0;
+    let toastTimer = null;
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmt = (t) => (t ? new Date(t).toLocaleString('vi-VN') : '—');
+
+    function showToast(message, isError = false) {
+      const el = $('toast');
+      el.textContent = message;
+      el.className = `toast show${isError ? ' err' : ''}`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    function setApiState(ok, label) {
+      const pill = $('api-pill');
+      pill.className = `connection-pill ${ok ? 'online' : 'error'}`;
+      $('api-label').textContent = label;
+    }
+
+    const api = async (u, o) => {
+      const r = await fetch('/api/' + u, o);
+      if (!r.ok) {
+        let msg = `HTTP ${r.status}`;
+        try { const j = await r.json(); if (j.detail) msg = j.detail; } catch {}
+        throw new Error(msg);
+      }
+      return r.json();
+    };
+
+    const send = (m, u, b) => api(u, {
+      method: m,
+      headers: { 'Content-Type': 'application/json' },
+      body: b ? JSON.stringify(b) : undefined
+    });
+
+    function renderNav() {
+      $('nav').innerHTML = Object.entries(TABS).map(([k, info]) => {
+        const badge = k === 'canhbao' && unreadAlerts > 0 ? `<span class="tab-badge">${unreadAlerts}</span>` : '';
+        return `<button class="tab-btn ${k === tab ? 'on' : ''}" onclick="go('${k}')"><span>${info.icon}</span><span>${info.label}</span>${badge}</button>`;
+      }).join('');
+
+      document.querySelectorAll('.side-link[data-tab]').forEach((a) => {
+        a.classList.toggle('active', a.dataset.tab === tab);
+      });
+    }
+
+    function go(t) {
+      tab = t;
+      renderNav();
+      draw();
+    }
+
+    async function refreshKpis() {
+      try {
+        const [bins, alerts] = await Promise.all([api('thung'), api('canh-bao')]);
+        const totalItems = bins.reduce((sum, x) => sum + Number(x.so_luong || 0), 0);
+        const needEmpty = bins.filter((x) => x.trang_thai === 'sap_day' || x.trang_thai === 'day').length;
+        unreadAlerts = alerts.length;
+        $('kpi-bins').textContent = bins.length;
+        $('kpi-items').textContent = totalItems;
+        $('kpi-need').textContent = needEmpty;
+        $('kpi-alerts').textContent = alerts.length;
+        setApiState(true, 'API trực tuyến');
+        renderNav();
+      } catch {
+        setApiState(false, 'Mất kết nối API');
+      }
+    }
+
+    const V = {
+      async thung() {
+        const [t, u] = await Promise.all([api('thung'), api('uu-tien')]);
+        const binCards = t.length
+          ? `<div class="ql-bin-grid">${t.map((x) => {
+              const wm = wasteMeta(x.loai_rac);
+              const sm = STATUS_META[x.trang_thai] || STATUS_META.binh_thuong;
+              const pct = Math.max(0, Math.min(100, Number(x.phan_tram_day || 0)));
+              return `<article class="ql-bin-card magic-card" style="--c:${wm.color}">
+                <div class="ql-bin-top">
+                  <div class="ql-bin-id">
+                    <span class="ql-bin-ico">${wm.icon}</span>
+                    <div><strong>${esc(x.loai_rac)}</strong><small>${esc(x.diem_thu_gom)}</small></div>
+                  </div>
+                  <span class="status-pill ${sm.cls}">${sm.label}</span>
+                </div>
+                <div class="ql-bin-metrics">
+                  <div><strong>${x.so_luong}</strong> <span>/ ${x.suc_chua} vật thể</span></div>
+                  <span class="ql-pct">${pct.toFixed(0)}%</span>
+                </div>
+                <div class="ql-bar"><i style="width:${pct}%;background:${sm.color}"></i></div>
+                <button class="btn btn-mint btn-full" onclick="don(${x.thung_id})">✓ Đã dọn thùng</button>
+              </article>`;
+            }).join('')}</div>`
+          : `<div class="panel-card"><div class="empty-box"><div class="empty-ico">▤</div><strong>Chưa có thùng rác nào</strong>Thêm điểm thu gom để khởi tạo các thùng phân loại.</div></div>`;
+
+        const priorityHtml = u.length
+          ? `<div class="priority-list">${u.map((x, i) => {
+              const sm = STATUS_META[x.trang_thai] || STATUS_META.binh_thuong;
+              const pct = Math.max(0, Math.min(100, Number(x.phan_tram_day || 0)));
+              return `<div class="priority-item">
+                <span class="rank-num">#${i + 1}</span>
+                <div><strong>${esc(x.loai_rac)}</strong><div style="font-size:12px;color:var(--muted)">${esc(x.diem_thu_gom)}</div></div>
+                <div class="ql-bar"><i style="width:${pct}%;background:${sm.color}"></i></div>
+                <span class="status-pill ${sm.cls}">${pct.toFixed(0)}% · ${sm.label}</span>
+              </div>`;
+            }).join('')}</div>`
+          : `<div class="empty-box"><div class="empty-ico">✓</div><strong>Chưa có thùng nào có rác</strong>Tất cả các ngăn đang trống.</div>`;
+
+        return `
+          <div class="section-title-row">
+            <h2>Trạng thái các thùng</h2>
+            <small>Tự động cập nhật mỗi 5 giây</small>
+          </div>
+          ${binCards}
+          <div class="section-title-row">
+            <h2>Thứ tự ưu tiên cần dọn trước</h2>
+            <small>Sắp xếp theo phần trăm đầy giảm dần</small>
+          </div>
+          <div class="panel-card magic-card">${priorityHtml}</div>`;
+      },
+
+      async canhbao() {
+        const c = await api('canh-bao');
+        unreadAlerts = c.length;
+        renderNav();
+        const body = c.length
+          ? `<div class="data-table-wrap"><table class="data-table">
+              <thead><tr><th>Thời gian</th><th>Điểm &amp; Ngăn</th><th>Mức độ</th><th>Nội dung</th></tr></thead>
+              <tbody>${c.map((x) => {
+                const sm = STATUS_META[x.loai] || STATUS_META.sap_day;
+                return `<tr>
+                  <td style="font-family:var(--mono);font-size:12px;color:var(--muted)">${fmt(x.tao_luc)}</td>
+                  <td><strong>${esc(x.diem || '—')}</strong> · ${esc(x.loai_rac || '')}</td>
+                  <td><span class="status-pill ${sm.cls}">${sm.label}</span></td>
+                  <td>${esc(x.noi_dung)}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table></div>`
+          : `<div class="empty-box"><div class="empty-ico">✓</div><strong>Không có cảnh báo chưa xử lý</strong>Các thùng rác đang hoạt động trong ngưỡng an toàn.</div>`;
+
+        return `
+          <div class="section-title-row">
+            <h2>Cảnh báo chưa xử lý</h2>
+            <small>Cảnh báo tự đóng khi nhân viên bấm "Đã dọn thùng"</small>
+          </div>
+          <div class="panel-card magic-card">${body}</div>`;
+      },
+
+      async diem() {
+        const d = await api('diem-thu-gom');
+        const rowsHtml = d.length
+          ? `<div class="data-table-wrap"><table class="data-table">
+              <thead><tr><th>#</th><th>Tên điểm thu gom</th><th>Vị trí</th><th>Trạng thái</th><th style="text-align:right">Thao tác</th></tr></thead>
+              <tbody>${d.map((x) => `<tr>
+                <td style="font-family:var(--mono);color:var(--muted)">${x.id}</td>
+                <td><strong>${esc(x.ten)}</strong></td>
+                <td style="color:var(--muted)">${esc(x.vi_tri || '—')}</td>
+                <td><span class="status-pill ${x.hoat_dong ? 'st-ok' : 'st-err'}">${x.hoat_dong ? 'Đang hoạt động' : 'Tạm tắt'}</span></td>
+                <td style="text-align:right">
+                  <button class="btn ${x.hoat_dong ? 'btn-danger' : 'btn-mint'}"
+                    onclick="suaDiem(${x.id}, '${esc(x.ten).replace(/'/g, '')}', '${esc(x.vi_tri || '').replace(/'/g, '')}', ${!x.hoat_dong})">
+                    ${x.hoat_dong ? 'Tắt điểm' : 'Bật điểm'}
+                  </button>
+                </td>
+              </tr>`).join('')}</tbody>
+            </table></div>`
+          : `<div class="empty-box"><div class="empty-ico">◎</div><strong>Chưa có điểm thu gom</strong>Hãy thêm điểm thu gom đầu tiên ở phía trên.</div>`;
+
+        return `
+          <div class="section-title-row">
+            <h2>Quản lý điểm thu gom</h2>
+            <small>Tạo điểm mới sẽ tự động sinh đủ 4 ngăn thùng rác</small>
+          </div>
+          <div class="panel-card magic-card">
+            <div class="form-bar">
+              <input class="ql-input" id="dt" placeholder="Tên điểm thu gom (VD: Tòa A - Sảnh chính)">
+              <input class="ql-input" id="dv" placeholder="Vị trí chi tiết (VD: Tầng 1, cạnh cầu thang)">
+              <button class="btn btn-primary" onclick="themDiem()">+ Thêm điểm</button>
+            </div>
+            ${rowsHtml}
+          </div>`;
+      },
+
+      async thongke() {
+        const s = await api('thong-ke?so_ngay=7');
+        const mx = Math.max(1, ...s.map((x) => Number(x.so_luong || 0)));
+        const total = s.reduce((sum, x) => sum + Number(x.so_luong || 0), 0);
+        const content = s.length
+          ? `<div class="stat-rows">${s.map((x) => {
+              const wm = wasteMeta(x.loai_rac);
+              const val = Number(x.so_luong || 0);
+              const pct = (val / mx) * 100;
+              return `<div class="stat-row">
+                <span class="stat-date">${String(x.ngay).slice(0, 10)}</span>
+                <span class="stat-label" style="color:${wm.color}">${wm.icon} ${esc(x.loai_rac)}</span>
+                <div class="ql-bar"><i style="width:${pct}%;background:${wm.color}"></i></div>
+                <span class="stat-val">${val}</span>
+              </div>`;
+            }).join('')}</div>`
+          : `<div class="empty-box"><div class="empty-ico">▦</div><strong>Chưa có dữ liệu thống kê</strong>Chưa có lượt bỏ rác nào được ghi nhận trong 7 ngày qua.</div>`;
+
+        return `
+          <div class="section-title-row">
+            <h2>Thống kê lượng rác 7 ngày gần đây</h2>
+            <small>Tổng cộng: <strong>${total}</strong> vật thể</small>
+          </div>
+          <div class="panel-card magic-card">${content}</div>`;
+      },
+
+      async test() {
+        const items = [
+          { code: 'nhua', label: 'Nhựa',           sub: 'Chai, nắp chai, hộp nhựa', icon: '♧', color: '#10b981' },
+          { code: 'lon',  label: 'Lon / Kim loại', sub: 'Lon nước, vỏ hộp nhôm',    icon: '▣', color: '#d97706' },
+          { code: 'giay', label: 'Giấy',           sub: 'Giấy vụn, bìa carton',     icon: '▤', color: '#0284c7' },
+          { code: '',     label: 'Không nhận ra',  sub: 'Chuyển vào thùng Hỗn hợp', icon: '◈', color: '#9333ea' }
+        ];
+        return `
+          <div class="section-title-row">
+            <h2>Thử bỏ rác (giả lập ESP32)</h2>
+            <small>Gửi trực tiếp POST /api/bo-rac vào điểm thu gom #1 với độ tin cậy 0.90</small>
+          </div>
+          <div class="panel-card magic-card">
+            <div class="test-grid">
+              ${items.map((it) => `
+                <button class="test-btn" style="--c:${it.color}" onclick="boRac('${it.code}', '${it.label}')">
+                  <span class="ql-bin-ico" style="--c:${it.color}">${it.icon}</span>
+                  <div>
+                    <strong>${it.label}</strong>
+                    <small style="display:block;margin-top:2px">${it.sub}</small>
+                  </div>
+                </button>`).join('')}
+            </div>
+            <div id="kq" class="test-result">Chọn một loại rác phía trên để gửi bản ghi thử nghiệm lên backend.</div>
+          </div>`;
+      }
+    };
+
+    async function draw() {
+      try {
+        $('m').innerHTML = await V[tab]();
+        setApiState(true, 'API trực tuyến');
+      } catch (e) {
+        setApiState(false, 'Mất kết nối API');
+        $('m').innerHTML = `<div class="error-banner">
+          <strong>Không tải được dữ liệu từ API</strong>
+          Chi tiết: ${esc(e.message)}. Hãy chắc chắn FastAPI đang chạy và MySQL đã import <code>database/schema.sql</code>.
+        </div>`;
+      }
+    }
+
+    async function don(i) {
+      try {
+        await send('POST', `thung/${i}/don`);
+        showToast('Đã ghi nhận dọn thùng thành công.');
+        await Promise.all([draw(), refreshKpis()]);
+      } catch (e) {
+        showToast('Lỗi dọn thùng: ' + e.message, true);
+      }
+    }
+
+    async function themDiem() {
+      const t = $('dt').value.trim();
+      if (!t) { showToast('Vui lòng nhập tên điểm thu gom.', true); return; }
+      try {
+        await send('POST', 'diem-thu-gom', { ten: t, vi_tri: $('dv').value.trim() });
+        showToast(`Đã thêm điểm "${t}".`);
+        await Promise.all([draw(), refreshKpis()]);
+      } catch (e) {
+        showToast('Lỗi thêm điểm: ' + e.message, true);
+      }
+    }
+
+    async function suaDiem(i, t, v, h) {
+      try {
+        await send('PUT', 'diem-thu-gom/' + i, { ten: t, vi_tri: v, hoat_dong: h });
+        showToast(h ? `Đã bật điểm "${t}".` : `Đã tắt điểm "${t}".`);
+        await draw();
+      } catch (e) {
+        showToast('Lỗi cập nhật điểm: ' + e.message, true);
+      }
+    }
+
+    async function boRac(k, label) {
+      const box = $('kq');
+      try {
+        const r = await send('POST', 'bo-rac', { diem_id: 1, loai_ma: k || null, do_tin_cay: 0.9 });
+        const stLabel = (STATUS_META[r.trang_thai] || STATUS_META.binh_thuong).label;
+        box.className = 'test-result ok';
+        box.textContent = `✓ Đã gửi "${label}" → Thùng số #${r.thung_id} (${stLabel}).`;
+        showToast(`Đã ghi nhận bỏ rác: ${label}`);
+        refreshKpis();
+      } catch (e) {
+        box.className = 'test-result err';
+        box.textContent = '✕ Lỗi: ' + e.message;
+        showToast('Lỗi gửi dữ liệu: ' + e.message, true);
+      }
+    }
+
+    // Sidebar tab links
+    document.querySelectorAll('.side-link[data-tab]').forEach((a) => {
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        go(a.dataset.tab);
+      });
+    });
+
+    // Magic card hover glow
+    document.addEventListener('mousemove', (event) => {
+      const card = event.target.closest('.magic-card');
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${event.clientX - rect.left}px`);
+      card.style.setProperty('--my', `${event.clientY - rect.top}px`);
+    });
+
+    // Clock & manual refresh
+    const tickClock = () => { $('clock').textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false }); };
+    tickClock();
+    setInterval(tickClock, 1000);
+    $('refresh-btn').addEventListener('click', () => { draw(); refreshKpis(); showToast('Đã làm mới dữ liệu.'); });
+
+    renderNav();
+    refreshKpis();
+    draw();
+    setInterval(() => {
+      if (tab !== 'test' && !document.activeElement.matches('input')) {
+        draw();
+        refreshKpis();
+      }
+    }, 5000);
+  </script>
+</body>
+</html>
