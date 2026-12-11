@@ -4,3 +4,102 @@
 @media(max-width:1100px){.sidebar{width:195px}.main-content{margin-left:195px}.page-wrap{padding:25px 22px}.topbar{padding:0 22px}.metric-grid{grid-template-columns:repeat(2,1fr)}.bin-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:760px){.sidebar{position:static;width:auto;height:auto;padding:10px 13px;display:block;border-right:0;border-bottom:1px solid #1d2b25}.brand{padding:0 3px 9px}.side-label,.side-divider,.sidebar-bottom{display:none}.sidebar>a.side-link{display:none}.main-content{margin:0}.topbar{height:50px;padding:0 14px}.breadcrumb{display:none}.topbar-right{width:100%;justify-content:flex-end;gap:10px}.page-wrap{padding:22px 13px}.page-heading{align-items:flex-start;gap:14px;flex-direction:column}.device-card{width:100%;min-width:0}.metric-grid{gap:8px}.metric-card{padding:12px;min-height:110px}.metric-top{font-size:8px}.metric-value{font-size:21px}.bin-grid{gap:8px}.bin-card{padding:11px}.content-grid{grid-template-columns:1fr}.page-footer{gap:8px;flex-direction:column}.sensor-grid{grid-template-columns:repeat(3,1fr)}.sensor-card{grid-template-columns:22px 1fr;gap:5px}.sensor-card .gpio-chip{grid-column:2}.sensor-card .signal-state{grid-column:1 / -1}.opto-row .gpio-chip{margin-left:auto}.form-two{grid-template-columns:1fr}.events-table th:nth-child(4),.events-table td:nth-child(4){display:none}}
 @media(max-width:390px){.metric-grid{grid-template-columns:1fr 1fr}.bin-grid{grid-template-columns:1fr 1fr}.sensor-grid{grid-template-columns:1fr 1fr}.clock{display:none}.servo-heading{align-items:flex-start;gap:4px;flex-direction:column}}
+
+/* ==================== CONVEYOR & SORTING SIMULATION ==================== */
+.sim-heading{align-items:center;gap:12px;flex-wrap:wrap}
+.sim-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sim-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:20px;border:1px solid #254635;background:#102219;color:#8ee4b2;font-size:10px}
+.sim-badge i{width:6px;height:6px;border-radius:50%;background:var(--mint);box-shadow:0 0 8px var(--mint)}
+.sim-badge.paused{border-color:#3a443e;background:#141d19;color:#8b9b92}
+.sim-badge.paused i{background:#6d7a73;box-shadow:none}
+.sim-badge.live{border-color:#264e6e;background:#102130;color:var(--blue)}
+.sim-badge.live i{background:var(--blue);box-shadow:0 0 8px var(--blue)}
+.sim-spawn-group{display:flex;gap:4px;background:#0c1713;border:1px solid #21322a;padding:3px;border-radius:8px}
+.sim-btn{border:1px solid transparent;background:transparent;color:#a8bab0;padding:4px 9px;border-radius:6px;font-size:10px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:all .15s}
+.sim-btn:hover{background:#172a21;color:var(--mint);border-color:#2b4a3a}
+.sim-btn span{font-size:11px}
+.sim-toggle-btn{border:1px solid #2b4538;background:#13241c;color:#bce8ce;padding:5px 11px;border-radius:7px;font-size:10px;font-weight:600;cursor:pointer;transition:all .15s}
+.sim-toggle-btn:hover{border-color:#4b8c68;color:var(--mint)}
+.sim-toggle-btn.active{background:#183828;border-color:#3b7556;color:var(--mint)}
+
+.sim-panel{border:1px solid var(--line);background:radial-gradient(circle at 25% 18%,#162b22 0%,#0d1713 62%,#0a1210 100%);border-radius:12px;padding:16px 18px 18px;overflow:hidden}
+.sim-stage{position:relative;height:330px;width:100%;user-select:none}
+
+/* Camera mounted right at Servo 1 (x = 25%) */
+.sim-camera{position:absolute;left:25%;top:6px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;z-index:5;pointer-events:none}
+.cam-mount{width:4px;height:12px;background:#375144;border-radius:2px}
+.cam-body{position:relative;display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;border:1px solid #355847;background:linear-gradient(180deg,#1b2e25,#111f19);box-shadow:0 6px 16px #0007}
+.cam-led{width:6px;height:6px;border-radius:50%;background:#4a6357;transition:all .15s}
+.cam-lens{width:12px;height:12px;border-radius:50%;background:radial-gradient(circle,#78baff 20%,#1b3c5e 65%,#0a141e 100%);border:2px solid #48695a}
+.cam-tag{font:9px var(--mono);color:#cde3d6;letter-spacing:.08em}
+.cam-beam{width:76px;height:86px;margin-top:-2px;background:linear-gradient(180deg,rgba(104,224,162,.28) 0%,rgba(104,224,162,.04) 75%,transparent 100%);clip-path:polygon(35% 0%,65% 0%,100% 100%,0% 100%);opacity:.18;transition:opacity .2s,background .2s}
+.sim-camera.scanning .cam-led{background:#ff6b6b;box-shadow:0 0 10px #ff6b6b}
+.sim-camera.scanning .cam-body{border-color:var(--mint);box-shadow:0 0 18px rgba(104,224,162,.28)}
+.sim-camera.scanning .cam-beam{opacity:.92;background:linear-gradient(180deg,rgba(104,224,162,.52) 0%,rgba(117,186,255,.16) 70%,transparent 100%);animation:cam-pulse .45s ease-in-out infinite alternate}
+.cam-detect-badge{position:absolute;top:4px;left:calc(100% + 10px);white-space:nowrap;padding:4px 9px;border-radius:6px;border:1px solid #2c4338;background:#101e18ee;color:#9eb3a8;font:10px var(--mono);box-shadow:0 4px 12px #0006;transition:all .2s}
+.sim-camera.scanning .cam-detect-badge{border-color:var(--mint);color:var(--mint);background:#12291f}
+@keyframes cam-pulse{from{opacity:.55;transform:scaleX(.95)}to{opacity:.95;transform:scaleX(1.04)}}
+
+/* 3 Servos along the conveyor */
+.sim-servo{position:absolute;left:var(--sx);top:72px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;z-index:4}
+.sim-servo#sim-servo-1{left:calc(25% + 44px)}
+.servo-label{text-align:center;margin-bottom:5px;white-space:nowrap}
+.servo-label strong{display:block;font-size:10px;color:#d6e6dd}
+.servo-label small{display:block;font:8px var(--mono);color:#758c80}
+.servo-hub{position:relative;width:20px;height:20px;border-radius:50%;background:#1b2e25;border:2px solid #416252;display:grid;place-items:center;box-shadow:0 2px 8px #0008;transition:border-color .2s,box-shadow .2s}
+.servo-hub:after{content:"";width:6px;height:6px;border-radius:50%;background:#8eb39e}
+.servo-arm{position:absolute;top:50%;left:50%;width:6px;height:44px;background:linear-gradient(180deg,#89b49d,#48785f);border-radius:3px;transform-origin:50% 0%;transform:translate(-50%,0) rotate(-18deg);transition:transform .28s cubic-bezier(.22,1,.36,1),background .2s}
+.sim-servo.active .servo-hub{border-color:var(--mint);box-shadow:0 0 14px rgba(104,224,162,.45)}
+.sim-servo.active .servo-arm{transform:translate(-50%,0) rotate(68deg);background:linear-gradient(180deg,var(--mint),#2e9e64)}
+
+/* Conveyor belt */
+.sim-conveyor{position:absolute;left:3%;right:7%;top:138px;height:34px;z-index:2}
+.conveyor-rail{position:absolute;left:0;right:0;height:4px;background:#2e443a;border-radius:3px}
+.conveyor-rail.top{top:0}
+.conveyor-rail.bottom{bottom:0}
+.conveyor-belt{position:absolute;inset:4px 0;background:#13211b;overflow:hidden;border-radius:4px}
+.belt-chevrons{position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 22px,rgba(104,224,162,.14) 22px 26px,transparent 26px 44px);background-size:44px 100%;animation:belt-move .9s linear infinite}
+.sim-conveyor.paused .belt-chevrons{animation-play-state:paused;opacity:.55}
+@keyframes belt-move{from{background-position:0 0}to{background-position:44px 0}}
+
+.conveyor-roller{position:absolute;top:50%;width:22px;height:22px;margin-top:-11px;border-radius:50%;background:#1b2d25;border:2px solid #446455;box-shadow:inset 0 0 0 3px #101b16;z-index:3}
+.conveyor-roller:after{content:"";position:absolute;inset:4px;border-top:2px solid #7aa68f;border-radius:50%;animation:roller-spin 1.1s linear infinite}
+.sim-conveyor.paused .conveyor-roller:after{animation-play-state:paused}
+.conveyor-roller.left{left:-6px}
+.conveyor-roller.mid-1{left:32%}
+.conveyor-roller.mid-2{left:65%}
+.conveyor-roller.right{right:-6px}
+@keyframes roller-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+
+.sim-prox{position:absolute;left:24.2%;bottom:-22px;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:2px 6px;border-radius:5px;border:1px solid #263930;background:#0e1914;font:8px var(--mono);color:#7b9185;transition:all .15s}
+.prox-dot{width:6px;height:6px;border-radius:50%;background:#4a5d53}
+.sim-prox.active{border-color:var(--mint);color:var(--mint);background:#122b1f;box-shadow:0 0 10px rgba(104,224,162,.25)}
+.sim-prox.active .prox-dot{background:var(--mint);box-shadow:0 0 6px var(--mint)}
+
+/* Moving waste items */
+.waste-layer{position:absolute;inset:0;pointer-events:none;z-index:6}
+.waste-item{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px;padding:5px 9px;border-radius:8px;border:1px solid var(--wcolor,var(--mint));background:#11221b;color:#eef7f2;font-size:11px;font-weight:700;box-shadow:0 6px 16px #0009,0 0 12px color-mix(in srgb,var(--wcolor,var(--mint)) 28%,transparent);white-space:nowrap;will-change:left,top,transform,opacity}
+.waste-item .w-ico{font-size:13px;color:var(--wcolor,var(--mint))}
+.waste-item .w-lbl{font:10px var(--sans);font-weight:700}
+
+/* 4 Bins below conveyor */
+.sim-bins{position:absolute;left:0;right:0;bottom:6px;height:112px;z-index:2}
+.sim-bin{position:absolute;left:var(--bx);bottom:0;transform:translateX(-50%);width:155px;display:flex;flex-direction:column;align-items:center}
+.bin-chute{width:2px;height:36px;border-left:2px dashed color-mix(in srgb,var(--bcolor) 40%,transparent);margin-bottom:4px}
+.bin-box{width:100%;display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--bcolor) 35%,#22322c);background:linear-gradient(180deg,color-mix(in srgb,var(--bcolor) 10%,#101b18),#0d1613);transition:transform .2s,border-color .2s,box-shadow .2s}
+.bin-ico{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:color-mix(in srgb,var(--bcolor) 16%,transparent);color:var(--bcolor);font-size:14px;flex:none}
+.bin-box strong{display:block;font-size:11px;color:#e7f2ec}
+.bin-box small{display:block;font-size:9px;color:#788c81}
+.bin-sim-count{margin-left:auto;font:14px var(--mono);color:var(--bcolor)}
+.sim-bin.hit .bin-box{transform:translateY(3px) scale(1.03);border-color:var(--bcolor);box-shadow:0 0 18px color-mix(in srgb,var(--bcolor) 35%,transparent)}
+
+@media(max-width:960px){
+  .sim-stage{height:310px}
+  .sim-bin{width:120px}
+  .bin-box{padding:7px}
+  .bin-box small{display:none}
+}
+@media(max-width:760px){
+  .sim-panel{padding:12px 10px;overflow-x:auto}
+  .sim-stage{min-width:640px;height:300px}
+}

@@ -16,13 +16,20 @@
   ];
   const WASTE_NAMES = { plastic: 'Nhựa', nhua: 'Nhựa', lon: 'Lon', can: 'Lon', metal: 'Lon', paper: 'Giấy', giay: 'Giấy', mixed: 'Hỗn hợp', hon_hop: 'Hỗn hợp', other: 'Hỗn hợp', khac: 'Hỗn hợp' };
   const STATUS_NAMES = { normal: 'Bình thường', binh_thuong: 'Bình thường', ok: 'Bình thường', sap_day: 'Sắp đầy', warning: 'Sắp đầy', nearly_full: 'Sắp đầy', full: 'Đầy', day: 'Đầy', error: 'Lỗi', loi: 'Lỗi' };
+  const SIM_TYPES = {
+    paper:   { key: 'paper',   label: 'Giấy',    icon: '▤', color: '#78b9ff', servo: 1, targetX: 25 },
+    can:     { key: 'can',     label: 'Lon',     icon: '▣', color: '#f2bd60', servo: 2, targetX: 50 },
+    plastic: { key: 'plastic', label: 'Nhựa',    icon: '♧', color: '#65d9a0', servo: 3, targetX: 75 },
+    mixed:   { key: 'mixed',   label: 'Hỗn hợp', icon: '◈', color: '#bd9bfa', servo: 0, targetX: 92 }
+  };
   const DEFAULT_URL = 'wss://broker.emqx.io:8084/mqtt';
   const $ = (id) => document.getElementById(id);
   const state = {
     client: null, connected: false, mode: null, conveyor: null,
     sensors: Object.fromEntries(Object.keys(INPUTS).map((n) => [n, null])),
     bins: {}, binFull: { paper: false, can: false, plastic: false, mixed: false }, lastWaste: null, device: 'esp32-rac-camera', lastSeen: 0,
-    reportedOnline: null, events: []
+    reportedOnline: null, events: [],
+    sim: { items: [], pausedByCam: false, camTimer: null }
   };
 
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -64,6 +71,7 @@
     }).join('');
     const hasCounts = BIN_DEFS.some((def) => state.bins[def.key]?.count !== undefined || state.bins[def.key]?.so_luong !== undefined);
     $('total-count').textContent = hasCounts ? BIN_DEFS.reduce((sum, def) => sum + Number(state.bins[def.key]?.count ?? state.bins[def.key]?.so_luong ?? 0), 0) : '—';
+    syncSimBinCounts();
   }
 
   function renderSensors() {
@@ -137,10 +145,18 @@
       const value = payload.trim();
       if (topic.endsWith('/result')) {
         state.lastWaste = { type: value };
+        state.sim.pausedByCam = false;
         renderWaste();
         addEvent('Camera phân loại', `Kết quả: ${wasteName(value)}`, state.device);
+        spawnWaste(value, { fromCamera: true });
+        updateSimConveyorVisual();
       } else {
         addEvent('Đã kích hoạt camera', value === 'DETECT' ? 'ESP32 yêu cầu chụp ảnh và nhận diện.' : value, state.device);
+        if (value === 'DETECT') {
+          state.sim.pausedByCam = true;
+          setCameraScanning(true, 'Đang chụp & nhận diện...');
+          updateSimConveyorVisual();
+        }
       }
       renderConnection();
       return;
@@ -157,12 +173,18 @@
         if (count !== undefined) state.bins[key] = { ...(state.bins[key] || {}), count: Number(count), capacity: 50 };
       }
       if (message.conveyor !== undefined) state.conveyor = ['ON', 'RUNNING', 'TRUE', '1'].includes(String(message.conveyor).toUpperCase());
-      if (message.last_item) state.lastWaste = { type: message.last_item };
+      if (message.system_state === 'WAIT_CAMERA') {
+        state.sim.pausedByCam = true;
+        setCameraScanning(true, 'Đang nhận diện...');
+      } else if (message.system_state === 'RUNNING') {
+        state.sim.pausedByCam = false;
+      }
+      if (message.last_item && message.last_item !== 'none') state.lastWaste = { type: message.last_item };
       const sensors = { prox: message.prox_1, bin1: message.ro1_sensor, bin2: message.ro2_sensor, bin3: message.ro3_sensor, bin4: message.ro4_sensor };
       Object.entries(sensors).forEach(([key, value]) => { if (value !== undefined) state.sensors[key] = value; });
       state.lastSeen = Date.now();
       state.device = message.device ?? state.device;
-      renderBins(); renderSensors(); renderWaste(); renderControls(); renderConnection();
+      renderBins(); renderSensors(); renderWaste(); renderControls(); renderConnection(); updateSimConveyorVisual(); updateSimBadge();
       return;
     }
     if (topic.endsWith('/alert')) {
@@ -255,11 +277,11 @@
         if (error) $('form-message').textContent = `Kết nối được nhưng đăng ký topic lỗi: ${error.message}`;
         else $('form-message').textContent = `Đã kết nối và theo dõi ${root}/#`;
       });
-      renderConnection(); renderControls();
+      renderConnection(); renderControls(); updateSimBadge(); updateSimConveyorVisual();
     });
     client.on('reconnect', () => { $('form-message').textContent = 'Mất kết nối, đang thử kết nối lại…'; });
-    client.on('offline', () => { state.connected = false; renderConnection(); renderControls(); });
-    client.on('close', () => { state.connected = false; renderConnection(); renderControls(); });
+    client.on('offline', () => { state.connected = false; renderConnection(); renderControls(); updateSimBadge(); updateSimConveyorVisual(); });
+    client.on('close', () => { state.connected = false; renderConnection(); renderControls(); updateSimBadge(); updateSimConveyorVisual(); });
     client.on('error', (error) => { $('form-message').textContent = `MQTT: ${error.message}`; renderConnection(); });
     client.on('message', (topic, bytes) => handlePayload(topic, bytes.toString()));
   }
@@ -285,8 +307,159 @@
       if (state.client) state.client.end(true);
       state.client = null; state.connected = false;
       $('form-message').textContent = 'Đã ngắt MQTT.';
-      renderConnection(); renderControls();
+      renderConnection(); renderControls(); updateSimBadge(); updateSimConveyorVisual();
     });
+  }
+
+  function normalizeSimType(raw) {
+    const k = String(raw ?? '').trim().toLowerCase();
+    if (['paper', 'giay', 'giấy'].includes(k)) return SIM_TYPES.paper;
+    if (['can', 'lon', 'metal', 'kim_loai'].includes(k)) return SIM_TYPES.can;
+    if (['plastic', 'nhua', 'nhựa'].includes(k)) return SIM_TYPES.plastic;
+    return SIM_TYPES.mixed;
+  }
+
+  function syncSimBinCounts() {
+    for (const key of ['paper', 'can', 'plastic', 'mixed']) {
+      const el = $(`sim-count-${key}`);
+      if (!el) continue;
+      const live = state.bins[key]?.count ?? state.bins[key]?.so_luong;
+      el.textContent = live !== undefined ? Number(live) : '—';
+    }
+  }
+
+  function updateSimBadge() {
+    const badge = $('sim-status-badge');
+    const text = $('sim-status-text');
+    if (!badge || !text) return;
+    if (!state.connected) {
+      badge.className = 'sim-badge paused';
+      text.textContent = 'Chờ kết nối MQTT';
+    } else if (!state.lastSeen) {
+      badge.className = 'sim-badge paused';
+      text.textContent = 'Đã kết nối · chờ ESP32';
+    } else if (state.conveyor === true) {
+      badge.className = 'sim-badge live';
+      text.textContent = 'Đang chạy theo ESP32';
+    } else {
+      badge.className = 'sim-badge paused';
+      text.textContent = 'ESP32 đang dừng băng chuyền';
+    }
+  }
+
+  function updateSimConveyorVisual() {
+    const conv = $('sim-conveyor');
+    const prox = $('sim-prox');
+    if (!conv) return;
+    const running = state.connected && state.conveyor === true && !state.sim.pausedByCam;
+    conv.classList.toggle('paused', !running);
+    if (prox) {
+      const proxActive = state.connected && ((state.sensors.prox !== null && isActive(state.sensors.prox)) || state.sim.pausedByCam);
+      prox.classList.toggle('active', proxActive);
+    }
+  }
+
+  function setCameraScanning(scanning, label = null) {
+    const cam = $('sim-camera');
+    const badge = $('cam-detect-badge');
+    if (!cam || !badge) return;
+    cam.classList.toggle('scanning', scanning);
+    if (label) badge.textContent = label;
+    else if (!scanning) badge.textContent = 'Sẵn sàng quét';
+  }
+
+  function triggerServo(servoNum) {
+    if (!servoNum) return;
+    const el = $(`sim-servo-${servoNum}`);
+    if (!el) return;
+    el.classList.add('active');
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => el.classList.remove('active'), 550);
+  }
+
+  function hitBin(key) {
+    const bin = $(`sim-bin-${key}`);
+    if (bin) {
+      bin.classList.remove('hit');
+      void bin.offsetWidth;
+      bin.classList.add('hit');
+      clearTimeout(bin._timer);
+      bin._timer = setTimeout(() => bin.classList.remove('hit'), 420);
+    }
+  }
+
+  function spawnWaste(rawType, { fromCamera = false } = {}) {
+    const layer = $('waste-layer');
+    if (!layer) return;
+    const info = normalizeSimType(rawType);
+    const el = document.createElement('div');
+    el.className = 'waste-item';
+    el.style.setProperty('--wcolor', info.color);
+    el.innerHTML = `<span class="w-ico">${info.icon}</span><span class="w-lbl">${info.label}</span>`;
+    layer.appendChild(el);
+
+    const item = {
+      el,
+      info,
+      x: 25,
+      y: 132,
+      phase: info.servo === 1 ? 'dropping' : 'moving'
+    };
+    if (fromCamera) {
+      setCameraScanning(true, `✓ ${info.label}`);
+      clearTimeout(state.sim.camTimer);
+      state.sim.camTimer = setTimeout(() => setCameraScanning(false), 900);
+      if (info.servo === 1) triggerServo(1);
+    }
+    state.sim.items.push(item);
+    updateSimConveyorVisual();
+  }
+
+  function initSimulation() {
+    let lastTs = performance.now();
+
+    updateSimBadge();
+    syncSimBinCounts();
+    updateSimConveyorVisual();
+
+    function tick(now) {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+
+      for (let i = state.sim.items.length - 1; i >= 0; i--) {
+        const item = state.sim.items[i];
+        if (item.phase === 'moving') {
+          if (state.conveyor !== false) {
+            item.x += 19 * dt;
+          }
+          if (item.x >= item.info.targetX) {
+            item.x = item.info.targetX;
+            item.phase = 'dropping';
+            if (item.info.servo) triggerServo(item.info.servo);
+          }
+        } else if (item.phase === 'dropping') {
+          item.y += 165 * dt;
+          if (item.y >= 242) {
+            hitBin(item.info.key);
+            item.el.remove();
+            state.sim.items.splice(i, 1);
+            continue;
+          }
+        }
+
+        item.el.style.left = `${item.x}%`;
+        item.el.style.top = `${item.y}px`;
+        if (item.phase === 'dropping') {
+          const progress = Math.min(1, (item.y - 132) / 110);
+          item.el.style.opacity = String(1 - progress * 0.55);
+          item.el.style.transform = `translate(-50%,-50%) scale(${1 - progress * 0.18}) rotate(${progress * 18}deg)`;
+        }
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
   }
 
   function init() {
@@ -296,7 +469,7 @@
     $('mode-manual').addEventListener('click', () => sendCommand('STOP'));
     $('conveyor-toggle').addEventListener('click', () => sendCommand(state.conveyor ? 'STOP' : 'START'));
     $('clear-events').addEventListener('click', () => { state.events = []; $('event-list').innerHTML = '<tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr>'; });
-    renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderConnection(); initDialog();
+    renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderConnection(); initDialog(); initSimulation();
   }
   init();
 })();

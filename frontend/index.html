@@ -16,6 +16,7 @@
       </a>
       <div class="side-label">ĐIỀU KHIỂN</div>
       <a class="side-link active" href="#overview"><span class="side-icon">◫</span> Tổng quan HMI</a>
+      <a class="side-link" href="#simulation"><span class="side-icon">▶</span> Mô phỏng dây chuyền</a>
       <a class="side-link" href="#sensors"><span class="side-icon">⌁</span> Cảm biến & chân GPIO</a>
       <a class="side-link" href="#controls"><span class="side-icon">⊙</span> Điều khiển cơ cấu</a>
       <div class="side-divider"></div>
@@ -56,6 +57,110 @@
           <article class="metric-card"><div class="metric-top"><span>RÁC VỪA NHẬN DIỆN</span><span class="metric-icon violet">✳</span></div><div class="metric-value" id="waste-value">Chưa có</div><div class="metric-foot"><span id="waste-confidence">Chờ kết quả từ máy tính</span></div></article>
           <article class="metric-card"><div class="metric-top"><span>TỔNG VẬT THỂ</span><span class="metric-icon amber">▤</span></div><div class="metric-value" id="total-count">0</div><div class="metric-foot"><span>Đếm theo dữ liệu ESP32 gửi lên</span></div></article>
           <article class="metric-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 5</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
+        </section>
+
+        <section class="section-block sim-section" id="simulation">
+          <div class="section-heading sim-heading">
+            <div>
+              <div class="eyebrow">LIVE HARDWARE TWIN</div>
+              <h2>Trực quan dây chuyền &amp; phân loại</h2>
+            </div>
+            <div class="sim-controls">
+              <span class="sim-badge paused" id="sim-status-badge"><i></i><span id="sim-status-text">Chờ kết nối ESP32</span></span>
+            </div>
+          </div>
+
+          <div class="sim-panel">
+            <div class="sim-stage" id="sim-stage">
+              <!-- Camera AI đặt ngay tại vị trí Servo đầu tiên (Tiệm cận 1) -->
+              <div class="sim-camera" id="sim-camera">
+                <div class="cam-mount"></div>
+                <div class="cam-body">
+                  <span class="cam-led"></span>
+                  <span class="cam-lens"></span>
+                  <span class="cam-tag">AI CAM</span>
+                </div>
+                <div class="cam-beam"></div>
+                <div class="cam-detect-badge" id="cam-detect-badge">Sẵn sàng quét</div>
+              </div>
+
+              <!-- 3 Servo phân loại đặt dọc theo băng chuyền -->
+              <div class="sim-servo" id="sim-servo-1" style="--sx:25%">
+                <div class="servo-label"><strong>Servo 1</strong><small>GPIO 22 · Giấy</small></div>
+                <div class="servo-hub">
+                  <div class="servo-arm"></div>
+                </div>
+              </div>
+              <div class="sim-servo" id="sim-servo-2" style="--sx:50%">
+                <div class="servo-label"><strong>Servo 2</strong><small>GPIO 21 · Lon</small></div>
+                <div class="servo-hub">
+                  <div class="servo-arm"></div>
+                </div>
+              </div>
+              <div class="sim-servo" id="sim-servo-3" style="--sx:75%">
+                <div class="servo-label"><strong>Servo 3</strong><small>GPIO 4 · Nhựa</small></div>
+                <div class="servo-hub">
+                  <div class="servo-arm"></div>
+                </div>
+              </div>
+
+              <!-- Băng chuyền -->
+              <div class="sim-conveyor" id="sim-conveyor">
+                <div class="conveyor-rail top"></div>
+                <div class="conveyor-belt">
+                  <div class="belt-chevrons"></div>
+                </div>
+                <div class="conveyor-rail bottom"></div>
+                <div class="conveyor-roller left"></div>
+                <div class="conveyor-roller mid-1"></div>
+                <div class="conveyor-roller mid-2"></div>
+                <div class="conveyor-roller right"></div>
+                <div class="sim-prox" id="sim-prox" title="Tiệm cận 1 (GPIO 13) ngay dưới Camera">
+                  <span class="prox-dot"></span>
+                  <small>TC1</small>
+                </div>
+              </div>
+
+              <!-- Lớp rác di chuyển -->
+              <div class="waste-layer" id="waste-layer"></div>
+
+              <!-- 4 Rổ chứa tương ứng -->
+              <div class="sim-bins">
+                <div class="sim-bin" id="sim-bin-paper" style="--bx:25%;--bcolor:#78b9ff">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">▤</span>
+                    <div><strong>Rổ 1 · Giấy</strong><small>Servo 1 gạt</small></div>
+                    <b class="bin-sim-count" id="sim-count-paper">0</b>
+                  </div>
+                </div>
+                <div class="sim-bin" id="sim-bin-can" style="--bx:50%;--bcolor:#f2bd60">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">▣</span>
+                    <div><strong>Rổ 2 · Lon</strong><small>Servo 2 gạt</small></div>
+                    <b class="bin-sim-count" id="sim-count-can">0</b>
+                  </div>
+                </div>
+                <div class="sim-bin" id="sim-bin-plastic" style="--bx:75%;--bcolor:#65d9a0">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">♧</span>
+                    <div><strong>Rổ 3 · Nhựa</strong><small>Servo 3 gạt</small></div>
+                    <b class="bin-sim-count" id="sim-count-plastic">0</b>
+                  </div>
+                </div>
+                <div class="sim-bin" id="sim-bin-mixed" style="--bx:92%;--bcolor:#bd9bfa">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">◈</span>
+                    <div><strong>Rổ 4 · Khác</strong><small>Cuối băng tải</small></div>
+                    <b class="bin-sim-count" id="sim-count-mixed">0</b>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <section class="section-block bins-section">
