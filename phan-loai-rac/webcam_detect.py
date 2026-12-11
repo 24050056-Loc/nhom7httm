@@ -22,9 +22,12 @@ CLASS_TO_WASTE_CODE = {
     "giay": "giay",
 }
 DEFAULT_MQTT_ROOT = "phanloairac"
-DEFAULT_CONFIDENCE_THRESHOLD = 0.5
+MIN_DETECTION_CONFIDENCE = 0.25
+DEFAULT_CONFIDENCE_THRESHOLD = 0.75
 MIN_INFERENCE_CONFIDENCE = 0.001
-RESULT_PUBLISH_INTERVAL = 0.5
+CAMERA_TRIGGER_TIMEOUT = 5.0
+STREAM_FPS = 30
+STREAM_UPDATE_INTERVAL = 1 / STREAM_FPS
 DEFAULT_ROI_BOUNDS = (0.24, 0.26, 0.83, 0.98)
 ROI_CONFIG_PATH = Path(__file__).resolve().with_name("roi_config.json")
 
@@ -98,6 +101,10 @@ def parse_camera_selection(message):
     return camera if camera in (0, 1) else None
 
 
+def is_detection_trigger(topic, payload):
+    return topic.endswith("/trigger") and str(payload).strip().upper() == "DETECT"
+
+
 def find_latest_weights(runs_dir=None):
     detect_dir = (
         Path(runs_dir).resolve()
@@ -143,7 +150,7 @@ def open_camera(cv2, camera_index):
 
 
 def detected_waste(result, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD):
-    """Return a supported class only when its confidence meets the threshold."""
+    """Return a supported class only when confidence exceeds the model threshold."""
     boxes = result.boxes
     if boxes is None or len(boxes) == 0:
         return None, None
@@ -151,7 +158,7 @@ def detected_waste(result, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD):
     confidence_index = int(boxes.conf.argmax().item())
     class_id = int(boxes.cls[confidence_index].item())
     confidence = float(boxes.conf[confidence_index].item())
-    if confidence < confidence_threshold:
+    if confidence <= confidence_threshold:
         return None, confidence
     names = result.names
     try:
@@ -167,6 +174,10 @@ def classify_detection(result, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD
     if boxes is None or len(boxes) == 0:
         return None, None
     waste_code, confidence = detected_waste(result, confidence_threshold)
+    if confidence is None or confidence < MIN_DETECTION_CONFIDENCE:
+        return None, confidence
+    if confidence <= confidence_threshold:
+        return "khac", confidence
     return waste_code or "khac", confidence
 
 
@@ -313,13 +324,6 @@ def camera_status(client, topic_root, camera, online, recognition):
     return client.publish(f"{topic_root.rstrip('/')}/camera", json.dumps(payload), qos=1, retain=True)
 
 
-def result_publish_due(now, last_published_at):
-    return (
-        last_published_at is None
-        or now - last_published_at >= RESULT_PUBLISH_INTERVAL
-    )
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -333,7 +337,7 @@ def main():
         "--conf",
         type=float,
         default=DEFAULT_CONFIDENCE_THRESHOLD,
-        help="Nguong confidence tu 0 den 1; thap hon nguong se vao rac tong hop",
+        help="Nguong nhan lop model (> nguong); 0.25 den nguong la rac tong hop, duoi 0.25 bo qua (mac dinh 0.75)",
     )
     parser.add_argument(
         "--fallback-weights",
@@ -379,8 +383,8 @@ def main():
             f"Khong tim thay model: {weights}. "
             "Hay chay train thanh cong truoc hoac truyen --weights duong_dan\\best.pt."
         )
-    if not 0 < args.conf <= 1:
-        parser.error("--conf phai nam trong khoang (0, 1].")
+    if not MIN_DETECTION_CONFIDENCE <= args.conf <= 1:
+        parser.error("--conf phai nam trong khoang [0.25, 1].")
     if not 0 < args.fallback_conf <= 1:
         parser.error("--fallback-conf phai nam trong khoang (0, 1].")
     if args.imgsz <= 0:
@@ -413,9 +417,12 @@ def main():
             print(f"MQTT ket noi that bai: ma {result_code}")
             return
         root = args.topic_root.rstrip("/")
-        mqtt_client.subscribe([(f"{root}/command", 1), (f"{root}/cmd", 1)])
-        print(f"MQTT da ket noi; dang nhan dien lien tuc tai topic goc {root}")
-        camera_status(mqtt_client, args.topic_root, selected_camera, True, "detecting")
+        mqtt_client.subscribe([(f"{root}/trigger", 1), (f"{root}/command", 1)])
+        print(
+            f"MQTT da ket noi; cho trigger tai {root}/trigger, "
+            f"topic goc {root}"
+        )
+        camera_status(mqtt_client, args.topic_root, selected_camera, True, "waiting_for_trigger")
 
     def on_message(_mqtt_client, _userdata, message):
         messages.put((message.topic, message.payload.decode("utf-8", errors="replace")))
@@ -440,11 +447,12 @@ def main():
         print(f"Model: {weights}")
         print(
             f"Camera {selected_camera} ({backend}) | device={args.device} | "
-            "nhan dien lien tuc; confidence thap hon nguong vao rac tong hop; nhan Q de thoat"
+            "cho trigger tu cam bien; nhan dien trong toi da "
+            f"{CAMERA_TRIGGER_TIMEOUT:g}s sau trigger; nhan Q de thoat"
         )
-        camera_status(client, args.topic_root, selected_camera, True, "detecting")
+        camera_status(client, args.topic_root, selected_camera, True, "waiting_for_trigger")
         last_stream_update = 0
-        last_result_publish = None
+        detection_deadline = None
         window_name = "YOLOv8 - nhan dien camera"
         cv2.namedWindow(window_name)
         cv2.setMouseCallback(window_name, roi_editor.handle_mouse)
@@ -454,6 +462,14 @@ def main():
                     topic, payload = messages.get_nowait()
                 except queue.Empty:
                     break
+                if is_detection_trigger(topic, payload):
+                    detection_deadline = time.monotonic() + CAMERA_TRIGGER_TIMEOUT
+                    print(
+                        f"[CAMERA] Nhan DETECT; bat dau nhan dien trong "
+                        f"{CAMERA_TRIGGER_TIMEOUT:g}s."
+                    )
+                    camera_status(client, args.topic_root, selected_camera, True, "detecting")
+                    continue
                 requested_camera = parse_camera_selection(payload) if topic.endswith("/command") else None
                 if requested_camera is None:
                     continue
@@ -470,7 +486,13 @@ def main():
                     roi = load_roi_config(ROI_CONFIG_PATH, frame)
                     roi_editor.update_frame(frame, roi)
                     print(f"Da chuyen sang camera {selected_camera} ({backend})")
-                    camera_status(client, args.topic_root, selected_camera, True, "detecting")
+                    camera_status(
+                        client,
+                        args.topic_root,
+                        selected_camera,
+                        True,
+                        "detecting" if detection_deadline is not None else "waiting_for_trigger",
+                    )
 
             success, next_frame = capture.read()
             if not success or next_frame is None:
@@ -481,26 +503,58 @@ def main():
             roi = roi_editor.roi
             roi_x, roi_y, roi_width, roi_height = roi
             roi_bounds = (roi_x, roi_y, roi_width, roi_height)
-            inference_frame = frame[roi_y:roi_y + roi_height, roi_x:roi_x + roi_width]
-            result = model.predict(
-                source=inference_frame,
-                conf=min(args.conf, MIN_INFERENCE_CONFIDENCE),
-                imgsz=args.imgsz,
-                device=args.device,
-                max_det=1,
-                verbose=False,
-            )[0]
-            label, confidence = classify_detection(result, args.conf)
             now = time.monotonic()
-            if label is not None and result_publish_due(now, last_result_publish):
-                client.publish(f"{args.topic_root.rstrip('/')}/result", label, qos=1, retain=False)
-                print(f"Nhan dien: {label}" + (f" ({confidence:.2f})" if confidence is not None else ""))
-                last_result_publish = now
+            result = None
+            label = None
+            confidence = None
+            detection_active = detection_deadline is not None
+            if detection_active:
+                inference_frame = frame[roi_y:roi_y + roi_height, roi_x:roi_x + roi_width]
+                result = model.predict(
+                    source=inference_frame,
+                    conf=min(args.conf, MIN_INFERENCE_CONFIDENCE),
+                    imgsz=args.imgsz,
+                    device=args.device,
+                    max_det=1,
+                    verbose=False,
+                )[0]
+                label, confidence = classify_detection(result, args.conf)
+                now = time.monotonic()
+                if now >= detection_deadline:
+                    print("[CAMERA] Het thoi gian cho ket qua; ESP32 se tu xu ly timeout.")
+                    detection_deadline = None
+                    camera_status(client, args.topic_root, selected_camera, True, "waiting_for_trigger")
+                    label = None
+                elif label is not None:
+                    publish_info = client.publish(
+                        f"{args.topic_root.rstrip('/')}/result",
+                        label,
+                        qos=1,
+                        retain=False,
+                    )
+                    if publish_info.rc != mqtt.MQTT_ERR_SUCCESS:
+                        print(
+                            f"[MQTT] Gui ket qua {label} that bai "
+                            f"(ma {publish_info.rc}); se thu lai trong trigger nay."
+                        )
+                    else:
+                        print(
+                            f"Nhan dien: {label}"
+                            + (f" ({confidence:.2f})" if confidence is not None else "")
+                        )
+                        detection_deadline = None
+                        camera_status(
+                            client,
+                            args.topic_root,
+                            selected_camera,
+                            True,
+                            "waiting_for_trigger",
+                        )
             display_frame = frame.copy()
             if label is None:
                 cv2.putText(
                     display_frame,
-                    "KHONG PHAT HIEN VAT",
+                    "DANG TIM VAT TRONG ROI" if detection_deadline is not None else "CHO TIN HIEU TIEM CAN",
                     (12, 28),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.65,
@@ -567,7 +621,7 @@ def main():
                 (255, 255, 255),
                 2,
             )
-            if now - last_stream_update >= 0.08:
+            if now - last_stream_update >= STREAM_UPDATE_INTERVAL:
                 encoded, jpeg = cv2.imencode(".jpg", display_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                 if encoded:
                     frame_buffer.update(jpeg.tobytes())

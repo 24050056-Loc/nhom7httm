@@ -872,6 +872,75 @@ a { color: inherit; text-decoration: none; }
   color: var(--muted);
   font-size: 12px;
 }
+.camera-mqtt-controls {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.camera-mqtt-controls-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.camera-mqtt-controls-heading strong,
+.camera-mqtt-controls-heading small {
+  display: block;
+}
+.camera-mqtt-controls-heading strong {
+  font-size: 13px;
+}
+.camera-mqtt-controls-heading small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.camera-mqtt-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.camera-select-button {
+  border: 1px solid var(--line-hover);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--surface-solid);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+.camera-select-button:hover:enabled {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.camera-select-button.selected {
+  border-color: var(--mint);
+  background: rgba(16, 185, 129, 0.1);
+  color: var(--mint-dark);
+}
+.camera-select-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.camera-mqtt-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+.camera-mqtt-status.online { color: var(--mint-dark); }
+.camera-mqtt-status.offline,
+.camera-mqtt-status.error { color: #b91c1c; }
+.camera-mqtt-status.pending { color: #92400e; }
 .camera-feed-panel > p {
   margin: 0;
+}
+
+@media (max-width: 560px) {
+  .camera-mqtt-controls-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }

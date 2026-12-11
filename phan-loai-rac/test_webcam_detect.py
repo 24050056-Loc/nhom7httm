@@ -12,10 +12,10 @@ from webcam_detect import (
     default_roi,
     detected_waste,
     find_latest_weights,
+    is_detection_trigger,
     mixed_waste_detection,
     open_camera,
     parse_camera_selection,
-    result_publish_due,
     load_roi_config,
     save_roi_config,
 )
@@ -168,10 +168,11 @@ class WebcamDetectionTests(unittest.TestCase):
         self.assertEqual(detected_waste(result), (None, None))
         self.assertEqual(classify_detection(result), (None, None))
 
-    def test_continuous_result_publish_is_rate_limited(self):
-        self.assertTrue(result_publish_due(10.0, None))
-        self.assertFalse(result_publish_due(10.4, 10.0))
-        self.assertTrue(result_publish_due(10.5, 10.0))
+    def test_only_detect_payload_on_trigger_topic_starts_inference(self):
+        self.assertTrue(is_detection_trigger("phanloairac/trigger", "DETECT"))
+        self.assertTrue(is_detection_trigger("phanloairac/trigger", " detect "))
+        self.assertFalse(is_detection_trigger("phanloairac/cmd", "DETECT"))
+        self.assertFalse(is_detection_trigger("phanloairac/trigger", "START"))
 
     def test_highest_confidence_supported_detection_is_selected(self):
         result = FakeResult(
@@ -181,20 +182,23 @@ class WebcamDetectionTests(unittest.TestCase):
 
         self.assertEqual(detected_waste(result), ("nhua", 0.9))
 
-    def test_confidence_below_threshold_is_mixed_and_threshold_is_inclusive(self):
-        low_confidence = FakeResult(
-            {0: "can"},
-            FakeBoxes(classes=[0], confidences=[0.49]),
-        )
-        at_threshold = FakeResult(
-            {0: "can"},
-            FakeBoxes(classes=[0], confidences=[0.5]),
-        )
+    def test_confidence_bands_ignore_weak_detections_and_split_mixed_from_model(self):
+        def result_with_confidence(confidence):
+            return FakeResult(
+                {0: "can"},
+                FakeBoxes(classes=[0], confidences=[confidence]),
+            )
 
-        self.assertEqual(detected_waste(low_confidence, 0.5), (None, 0.49))
-        self.assertEqual(detected_waste(at_threshold, 0.5), ("lon", 0.5))
-        self.assertEqual(classify_detection(low_confidence, 0.5), ("khac", 0.49))
-        self.assertEqual(classify_detection(at_threshold, 0.5), ("lon", 0.5))
+        below_minimum = result_with_confidence(0.249)
+        at_minimum = result_with_confidence(0.25)
+        at_model_threshold = result_with_confidence(0.75)
+        above_model_threshold = result_with_confidence(0.751)
+
+        self.assertEqual(classify_detection(below_minimum), (None, 0.249))
+        self.assertEqual(classify_detection(at_minimum), ("khac", 0.25))
+        self.assertEqual(classify_detection(at_model_threshold), ("khac", 0.75))
+        self.assertEqual(detected_waste(at_model_threshold), (None, 0.75))
+        self.assertEqual(classify_detection(above_model_threshold), ("lon", 0.751))
 
     def test_default_roi_scales_with_camera_frame(self):
         class FakeFrame:

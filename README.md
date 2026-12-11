@@ -57,7 +57,7 @@ Kiem tra TypeScript bang `npm run typecheck` trong thu muc `mobile app/`. Backen
 
 Trang chu `http://localhost:8000/` la HMI theo doi 4 ro, 5 dau vao, bang tai va ket qua camera. HMI su dung broker EMQX va topic goc `phanloairac`, nhan `/data`, `/alert`, `/trigger`, `/result`, gui lenh `START`/`STOP` qua `/cmd`. HMI cung hien luong camera truc tiep co box ROI. Cau hinh va payload xem trong [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
 
-Sketch ESP32 hien tai nam tai `firmware/ck.ino` (can PubSubClient va ESP32Servo); sketch cu `firmware/esp32_mqtt_hmi.ino` chi de tham khao. Sketch chinh nhan lenh START/STOP/RESET, dem 4 ro va gui canh bao day. Tren may tinh chay camera, cai `paho-mqtt` roi chay `python webcam_detect.py --device 0 --conf 0.5` tu `phan-loai-rac/`. Camera nhan dien lien tuc, khong can Python nhan `/trigger`; box ROI co san, co the keo di chuyen roi bam **LUU BOX** de luu lai. Model chi dung detection co confidence cao nhat trong ROI; confidence duoi 0.5 duoc dua vao rac tong hop. HMI/webcam/ESP32 phai dung broker `broker.emqx.io` va topic goc `phanloairac`.
+Sketch ESP32 hien tai nam tai `firmware/ck.ino` (can PubSubClient va ESP32Servo). Sketch nhan START/STOP/RESET, dem 4 ro va gui canh bao day. Tren may tinh chay camera, cai `paho-mqtt` roi chay `python webcam_detect.py --device 0 --conf 0.75` tu `phan-loai-rac/`. Luong hinh camera chay lien tuc; model chi nhan dien sau khi nhan `/trigger` tu ESP32. Hay ket noi HMI va khoi dong webcam truoc khi cho vat toi tiem can, vi firmware khong luu trigger khi webcam chua subscribe. Box ROI co san, co the keo di chuyen roi bam **LUU BOX** de luu lai. Model chi dung detection co confidence cao nhat trong ROI: confidence tu 0.25 den 0.75 la rac tong hop, tren 0.75 la nhan tu model, duoi 0.25 bo qua. HMI/webcam/ESP32 phai dung broker `broker.emqx.io` va topic goc `phanloairac`. HMI co nut chon Camera 0/1 qua MQTT. Xem [huong dan su dung MQTT](docs/HMI_MQTT.md) de cai dat, ket noi va thu lenh.
 
 Broker MQTT demo la cong khai, khong co phan quyen rieng cho nhom. Chi dung de thu voi du lieu khong nhay cam; khong ket noi co cau that vao broker cong khai. Truoc khi dieu khien phan cung, dung broker rieng co xac thuc va gioi han quyen publish/subscribe.
 
@@ -110,11 +110,11 @@ Script tao dataset tai `yolo_all_classes_dataset`, giu class ID `0=can`, `1=cap`
 ### Nhan dien webcam
 
 ```powershell
-python webcam_detect.py --device 0 --conf 0.5
-python webcam_detect.py --weights runs\detect\train-all-classes\weights\best.pt --device 0 --conf 0.5
+python webcam_detect.py --device 0 --conf 0.75
+python webcam_detect.py --weights runs\detect\train-all-classes\weights\best.pt --device 0 --conf 0.75
 ```
 
-Cai `paho-mqtt` de gui ket qua den ESP32/HMI. Model chay tren tung frame va khong can subscribe `/trigger`; ket qua duoc gui toi da 2 lan/giay len `phanloairac/result`. Box ROI mac dinh duoc ve san; keo box trong cua so camera de di chuyen, bam **LUU BOX** de luu vao `phan-loai-rac\roi_config.json`. Model chi lay box co confidence cao nhat trong ROI; neu confidence duoi 0.5 thi gui `khac`, con frame khong co vat the thi khong gui ket qua. Luong MJPEG hien ROI tren HMI va phat tai `http://127.0.0.1:8766/stream`. Dung `--camera 1` de chon camera khac, `--device cpu` de chay CPU, `--mqtt-broker`, `--mqtt-port`, `--mqtt-root` de tuy chinh MQTT. Nhan `q` de thoat.
+Cai `paho-mqtt` de nhan trigger va gui ket qua len `phanloairac/result`. Camera phat luong hinh lien tuc, nhung model chi chay sau `/trigger` tu ESP32 va gui mot ket qua cho moi trigger. Confidence tu 0.25 den 0.75 thi gui `khac`, tren 0.75 thi gui nhan model, duoi 0.25 thi tiep tuc tim vat trong toi da 5 giay. Box ROI mac dinh duoc ve san; keo box trong cua so camera de di chuyen, bam **LUU BOX** de luu vao `phan-loai-rac\roi_config.json`. Luong MJPEG hien ROI tren HMI duoc gioi han toi da 30 FPS tai `http://127.0.0.1:8766/stream` (FPS thuc te tuy thuoc vao toc do camera). Dung `--camera 1` de chon camera khac, `--device cpu` de chay CPU, `--mqtt-broker`, `--mqtt-port`, `--mqtt-root` de tuy chinh MQTT. Nhan `q` de thoat.
 
 ### Kiem tra
 

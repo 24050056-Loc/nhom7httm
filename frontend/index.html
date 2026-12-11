@@ -169,13 +169,23 @@
         <section class="section-block camera-feed-section" aria-label="Luồng camera trực tiếp">
           <div class="section-heading">
             <div><div class="eyebrow">LIVE CAMERA</div><h2>Camera nhận diện &amp; vùng ROI</h2></div>
-            <span class="camera-feed-status" id="camera-feed-status">Đang chờ webcam</span>
+            <span class="camera-feed-status" id="camera-feed-status">Đang chờ luồng video HTTP</span>
           </div>
           <div class="camera-feed-panel magic-card">
             <div class="border-beam" aria-hidden="true"></div>
             <div class="camera-feed-frame">
               <img id="camera-feed" alt="Luồng camera trực tiếp có hiển thị ROI">
-              <div class="camera-feed-empty" id="camera-feed-empty">Chưa kết nối luồng camera<br><small>Chạy webcam_detect.py trên máy tính</small></div>
+              <div class="camera-feed-empty" id="camera-feed-empty">Chưa nhận được luồng video<br><small>Kiểm tra webcam_detect.py và cổng 8766 trên máy chạy camera</small></div>
+            </div>
+            <div class="camera-mqtt-controls">
+              <div class="camera-mqtt-controls-heading">
+                <div><strong>Chọn camera qua MQTT</strong><small>Máy chạy webcam_detect.py phải đang kết nối cùng broker.</small></div>
+                <div class="camera-mqtt-buttons" role="group" aria-label="Chọn camera">
+                  <button type="button" class="camera-select-button" id="camera-select-0" disabled aria-pressed="false">Camera 0</button>
+                  <button type="button" class="camera-select-button" id="camera-select-1" disabled aria-pressed="false">Camera 1</button>
+                </div>
+              </div>
+              <div class="camera-mqtt-status" id="camera-mqtt-status" role="status" aria-live="polite">Kết nối MQTT để chọn camera.</div>
             </div>
             <p>Di chuyển và lưu box ROI trong cửa sổ webcam trên máy tính; box và vùng đang được nhận diện sẽ hiển thị tại đây.</p>
           </div>

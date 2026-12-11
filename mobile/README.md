@@ -24,4 +24,4 @@ Mở biểu tượng bánh răng trong app, nhập WebSocket URL, topic gốc v�
 
 Broker mặc định là EMQX public demo qua `wss://broker.emqx.io:8084/mqtt`, topic gốc `phanloairac`. Đây là broker dùng chung công khai, chỉ dùng để xem thử, không gửi mật khẩu hoặc thông tin riêng tư. Dữ liệu ban đầu trong giao diện có nhãn **DỮ LIỆU MẪU**; vị trí thu gom cũng là thông tin minh họa, chưa lấy GPS/bản đồ hay MySQL.
 
-Mobile dùng WebSocket tiêu chuẩn của React Native nên không cần cài thư viện native MQTT. Máy tính chạy nhận diện liên tục và publish kết quả lên `/result` cùng broker/topic, không cần subscribe `/trigger`. ESP32 vẫn dùng cảm biến tiệm cận để khởi động chu trình cơ cấu. ESP32 dùng sketch `../firmware/ck.ino`.
+Mobile dùng WebSocket tiêu chuẩn của React Native nên không cần cài thư viện native MQTT. Máy tính chạy webcam liên tục để phát hình, nhưng chỉ nhận diện sau khi nhận `/trigger` từ ESP32; kết quả được publish lên `/result` cùng broker/topic. ESP32 dùng cảm biến tiệm cận để khởi động chu trình cơ cấu và sketch `../firmware/ck.ino`.
