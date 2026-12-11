@@ -1,188 +1,385 @@
-// EcoSort Group 7: MQTT bridge sample for a classic ESP32.
-// Libraries: PubSubClient, ArduinoJson, ESP32Servo.
-// Configure Wi-Fi and broker values before flashing. See docs/HMI_MQTT.md.
+Servo servos[3];
 
-#include <WiFi.h>
-#include <PubSubClient.h>
-#include <ArduinoJson.h>
-#include <ESP32Servo.h>
+enum SystemState {
+  SYS_RUNNING,       // Băng tải đang chạy bình thường, chờ vật tại Tiệm cận 1
+  SYS_WAIT_CAMERA,   // Băng tải dừng, đã thấy vật -> gửi DETECT và chờ kết quả từ Camera
+  SYS_SERVO_SETTLE   // Đã mở Servo 75 độ -> chờ 0.3s ổn định trước khi chạy lại băng tải
+};
 
-// Replace these values locally. Do not publish real credentials to a public repo.
-const char *WIFI_SSID = "YOUR_WIFI_NAME";
-const char *WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
-const char *MQTT_HOST = "broker.hivemq.com";
-const uint16_t MQTT_PORT = 1883; // TCP MQTT for ESP32; browser HMI uses WebSocket on the same broker.
-const char *MQTT_USERNAME = "";
-const char *MQTT_PASSWORD = "";
-const char *DEVICE_ID = "esp32-01";
-const char *TOPIC_ROOT = "nhom7httm/esp32-01";
+SystemState sysState            = SYS_RUNNING;
+unsigned long stateStartTime    = 0;
+unsigned long conveyorResumedAt = 0;
+bool triggerSent                = false;
+String lastItemLabel            = "none";
 
-// GPIO34 is input-only on a classic ESP32. Relay output is intentionally disabled.
-const int RELAY_GPIO = 34;
-const int OPTO_GPIO = 15;
-const int SENSOR_PINS[] = {25, 16, 27, 14, 12, 23, 22, 21, 13};
-const int SERVO_PINS[] = {19, 18, 17};
-const int SENSOR_COUNT = sizeof(SENSOR_PINS) / sizeof(SENSOR_PINS[0]);
-const int SERVO_COUNT = sizeof(SERVO_PINS) / sizeof(SERVO_PINS[0]);
+// Trạng thái 3 Servo (true = đang mở góc 75 độ chờ vật rơi vào rổ tương ứng)
+bool servoWaitingBin[3] = {false, false, false};
 
-// Change this if the sensor/opto output is active HIGH instead of active LOW.
-const bool INPUT_ACTIVE_LOW = true;
-// Adjust the test/home angles to fit the mechanical gates before use.
-const int SERVO_HOME_ANGLE = 0;
-const int SERVO_TEST_ANGLE = 90;
-const unsigned long STATUS_INTERVAL_MS = 2000;
+// Chống nhiễu Tiệm cận 1
+unsigned long proxActiveSince   = 0;
+unsigned long proxInactiveSince = 0;
+bool proxReady                  = true;
 
-WiFiClient network;
-PubSubClient mqtt(network);
-Servo servos[SERVO_COUNT];
-bool manualMode = false;
-unsigned long lastStatusMs = 0;
-String topic(const char *suffix) { return String(TOPIC_ROOT) + "/" + suffix; }
+// Chống nhiễu & theo dõi 4 rổ rác
+unsigned long binActiveSince[4]   = {0, 0, 0, 0};
+unsigned long binInactiveSince[4] = {0, 0, 0, 0};
+unsigned long binCount[4]         = {0, 0, 0, 0};
+bool binBlocked[4]                = {false, false, false, false};
+bool binFull[4]                   = {false, false, false, false};
+unsigned long binBlockStart[4]    = {0, 0, 0, 0};
 
-bool activeLevel(int pin) {
-  const int value = digitalRead(pin);
-  return INPUT_ACTIVE_LOW ? value == LOW : value == HIGH;
+// Trạng thái băng tải & mạng
+bool conveyorRunning = true;
+bool remoteStop      = false;
+bool wifiConnected   = false;
+unsigned long lastMqttReconnectAttempt = 0;
+
+void publishData();
+void publishAlert();
+
+// ==================== XỬ LÝ WI-FI ====================
+void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+  switch (event) {
+    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+      wifiConnected = true;
+      Serial.print("[Wi-Fi] Da ket noi! IP: ");
+      Serial.println(WiFi.localIP());
+      break;
+
+    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+      wifiConnected = false;
+      Serial.printf("[Wi-Fi] Bi ngat, ly do %u\n", info.wifi_sta_disconnected.reason);
+      break;
+
+    default:
+      break;
+  }
 }
 
-void publishAck(const char *requestId, bool ok, const char *message) {
-  StaticJsonDocument<256> doc;
-  doc["request_id"] = requestId;
-  doc["ok"] = ok;
-  doc["message"] = message;
-  char payload[256];
-  const size_t length = serializeJson(doc, payload, sizeof(payload));
-  mqtt.publish(topic("ack").c_str(), reinterpret_cast<const uint8_t *>(payload), length, false);
-}
-
-void handleCommand(char *topicName, byte *bytes, unsigned int length) {
-  (void)topicName;
-  StaticJsonDocument<384> command;
-  if (deserializeJson(command, reinterpret_cast<char *>(bytes), length)) {
-    publishAck("", false, "JSON command khong hop le");
-    return;
-  }
-
-  const char *name = command["command"] | "";
-  const char *requestId = command["request_id"] | "";
-
-  if (strcmp(name, "set_mode") == 0) {
-    const char *mode = command["mode"] | "";
-    if (strcmp(mode, "manual") == 0) {
-      manualMode = true;
-      publishAck(requestId, true, "Da chuyen sang chay tay");
-    } else if (strcmp(mode, "auto") == 0) {
-      manualMode = false;
-      publishAck(requestId, true, "Da chuyen sang tu dong");
-    } else {
-      publishAck(requestId, false, "Mode khong hop le");
-    }
-    return;
-  }
-
-  if (strcmp(name, "move_servo") == 0) {
-    const int servoNumber = command["servo"] | 0;
-    if (!manualMode) {
-      publishAck(requestId, false, "Hay chuyen sang manual truoc");
-      return;
-    }
-    if (servoNumber < 1 || servoNumber > SERVO_COUNT) {
-      publishAck(requestId, false, "Servo phai trong khoang 1..3");
-      return;
-    }
-    Servo &servo = servos[servoNumber - 1];
-    servo.write(SERVO_TEST_ANGLE);
-    delay(400);
-    servo.write(SERVO_HOME_ANGLE);
-    publishAck(requestId, true, "Da thu servo");
-    return;
-  }
-
-  if (strcmp(name, "set_conveyor") == 0) {
-    // GPIO34 cannot drive the relay on a classic ESP32. Remap the relay and
-    // add a verified driver control before enabling conveyor commands.
-    publishAck(requestId, false, "Relay GPIO34 chi la input; bang chuyen dang khoa");
-    return;
-  }
-
-  publishAck(requestId, false, "Lenh khong duoc ho tro");
-}
-
-void publishStatus() {
-  StaticJsonDocument<1024> doc;
-  doc["device"] = DEVICE_ID;
-  doc["online"] = true;
-  doc["mode"] = manualMode ? "manual" : "auto";
-  doc["conveyor"] = false;
-  doc["opto"] = activeLevel(OPTO_GPIO) ? 1 : 0;
-  JsonObject sensors = doc.createNestedObject("sensors");
-  for (int i = 0; i < SENSOR_COUNT; ++i) {
-    sensors[String(i + 1)] = activeLevel(SENSOR_PINS[i]) ? 1 : 0;
-  }
-  doc["relay_gpio"] = RELAY_GPIO;
-
-  char payload[1024];
-  const size_t length = serializeJson(doc, payload, sizeof(payload));
-  mqtt.publish(topic("status").c_str(), reinterpret_cast<const uint8_t *>(payload), length, true);
-}
-
-void connectWifi() {
+void initWiFi() {
   WiFi.mode(WIFI_STA);
+  WiFi.disconnect(true);
+  WiFi.setSleep(false);
+  WiFi.onEvent(onWiFiEvent);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  while (WiFi.status() != WL_CONNECTED) delay(300);
 }
 
-void connectMqtt() {
-  const String clientId = String(DEVICE_ID) + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
-  StaticJsonDocument<96> offline;
-  offline["device"] = DEVICE_ID;
-  offline["online"] = false;
-  char willPayload[96];
-  serializeJson(offline, willPayload, sizeof(willPayload));
-
-  bool connected;
-  if (strlen(MQTT_USERNAME) > 0) {
-    connected = mqtt.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD,
-                             topic("status").c_str(), 1, true, willPayload);
+// ==================== ĐIỀU KHIỂN 2 RELAY (CẦU H) ====================
+void setRelays(bool run) {
+  conveyorRunning = run;
+  if (run) {
+    digitalWrite(PIN_RELAY_1, MOTOR_REVERSE ? RELAY_OFF : RELAY_ON);
+    digitalWrite(PIN_RELAY_2, MOTOR_REVERSE ? RELAY_ON  : RELAY_OFF);
   } else {
-    connected = mqtt.connect(clientId.c_str(), topic("status").c_str(), 1, true, willPayload);
-  }
-  if (connected) {
-    mqtt.subscribe(topic("command").c_str(), 1);
-    publishStatus();
+    digitalWrite(PIN_RELAY_1, RELAY_OFF);
+    digitalWrite(PIN_RELAY_2, RELAY_OFF);
   }
 }
 
+void updateConveyorState() {
+  bool shouldRun = !remoteStop && (sysState == SYS_RUNNING);
+  if (shouldRun != conveyorRunning) {
+    setRelays(shouldRun);
+    if (shouldRun) conveyorResumedAt = millis();
+    Serial.printf("[BANG TAI] %s\n", shouldRun ? "CHAY" : "DUNG");
+    publishData();
+  }
+}
+
+// ==================== XỬ LÝ KẾT QUẢ PHÂN LOẠI TỪ CAMERA ====================
+void applyCameraResult(String label, unsigned long now) {
+if (sysState != SYS_WAIT_CAMERA) return;
+
+  label.trim();
+  label.toLowerCase();
+
+  if (label == "giay" || label == "paper") {
+    lastItemLabel = "giay";
+    servos[0].write(SERVO_PUSH_ANGLE);
+    servoWaitingBin[0] = true;
+    Serial.printf("[CAMERA] Nhan dien: GIAY -> Mo Servo 1 (%d do), cho roi vao Ro 1.\n", SERVO_PUSH_ANGLE);
+  } else if (label == "lon" || label == "can") {
+    lastItemLabel = "lon";
+    servos[1].write(SERVO_PUSH_ANGLE);
+    servoWaitingBin[1] = true;
+    Serial.printf("[CAMERA] Nhan dien: LON -> Mo Servo 2 (%d do), cho roi vao Ro 2.\n", SERVO_PUSH_ANGLE);
+  } else if (label == "nhua" || label == "plastic") {
+    lastItemLabel = "nhua";
+    servos[2].write(SERVO_PUSH_ANGLE);
+    servoWaitingBin[2] = true;
+    Serial.printf("[CAMERA] Nhan dien: NHUA -> Mo Servo 3 (%d do), cho roi vao Ro 3.\n", SERVO_PUSH_ANGLE);
+  } else {
+    lastItemLabel = "khac";
+    Serial.println("[CAMERA] Nhan dien: KHAC -> Khong mo Servo, chay thang ve Ro 4.");
+  }
+
+  sysState       = SYS_SERVO_SETTLE;
+  stateStartTime = now;
+  publishData();
+}
+
+// ==================== GIAO THỨC MQTT ====================
+void publishData() {
+  if (!mqttClient.connected()) return;
+  char payload[200];
+  snprintf(payload, sizeof(payload),
+           "{\"ro1_giay\":%lu,\"ro2_lon\":%lu,\"ro3_nhua\":%lu,\"ro4_khac\":%lu,\"conveyor\":\"%s\",\"last_item\":\"%s\"}",
+           binCount[0], binCount[1], binCount[2], binCount[3],
+           conveyorRunning ? "ON" : "OFF",
+           lastItemLabel.c_str());
+  mqttClient.publish(TOPIC_DATA, payload, true);
+}
+
+void publishAlert() {
+  if (!mqttClient.connected()) return;
+  char payload[160];
+  snprintf(payload, sizeof(payload),
+           "{\"ro1_full\":%s,\"ro2_full\":%s,\"ro3_full\":%s,\"ro4_full\":%s}",
+           binFull[0] ? "true" : "false",
+           binFull[1] ? "true" : "false",
+           binFull[2] ? "true" : "false",
+           binFull[3] ? "true" : "false");
+  mqttClient.publish(TOPIC_ALERT, payload, true);
+}
+
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  String msg;
+  msg.reserve(length);
+  for (unsigned int i = 0; i < length; i++) {
+    msg += (char)payload[i];
+  }
+  msg.trim();
+
+  Serial.printf("[MQTT RX] %s -> %s\n", topic, msg.c_str());
+
+  if (strcmp(topic, TOPIC_RESULT) == 0) {
+    applyCameraResult(msg, millis());
+    return;
+  }
+
+  if (strcmp(topic, TOPIC_CMD) == 0) {
+    msg.toUpperCase();
+    if (msg == "STOP") {
+      remoteStop = true;
+      updateConveyorState();
+    } else if (msg == "START") {
+      remoteStop = false;
+      updateConveyorState();
+    } else if (msg == "RESET") {
+      for (int i = 0; i < 4; i++) binCount[i] = 0;
+      publishData();
+      Serial.println("[HE THONG] Da reset bo dem 4 ro.");
+    }
+  }
+}
+
+void maintainMQTT(unsigned long now) {
+  if (!wifiConnected || WiFi.status() != WL_CONNECTED) return;
+
+  if (!mqttClient.connected()) {
+    if (now - lastMqttReconnectAttempt >= 5000UL) {
+lastMqttReconnectAttempt = now;
+      String clientId = "ESP32_RacCam_" + String((uint32_t)ESP.getEfuseMac(), HEX);
+      Serial.print("[MQTT] Dang ket noi Broker...");
+
+      bool ok = (strlen(MQTT_USER) > 0)
+                  ? mqttClient.connect(clientId.c_str(), MQTT_USER, MQTT_PASS)
+                  : mqttClient.connect(clientId.c_str());
+
+      if (ok) {
+        Serial.println(" Thanh cong!");
+        mqttClient.subscribe(TOPIC_RESULT);
+        mqttClient.subscribe(TOPIC_CMD);
+        publishData();
+        publishAlert();
+      } else {
+        Serial.printf(" That bai (rc=%d), thu lai sau 5s\n", mqttClient.state());
+      }
+    }
+  } else {
+    mqttClient.loop();
+  }
+}
+
+// ==================== LOGIC TIỆM CẬN 1 & QUY TRÌNH CHỤP CAMERA ====================
+void processCameraStation(unsigned long now) {
+  bool rawProx = (digitalRead(PIN_PROX_1) == SENSOR_ACTIVE);
+
+  if (rawProx) {
+    proxInactiveSince = 0;
+    if (proxActiveSince == 0) proxActiveSince = now;
+  } else {
+    proxActiveSince = 0;
+    if (proxInactiveSince == 0) proxInactiveSince = now;
+    if (now - proxInactiveSince >= PROX_RELEASE_MS) {
+      proxReady = true;
+    }
+  }
+
+  bool proxConfirmed = (proxActiveSince != 0) &&
+                       (now - proxActiveSince >= PROX_DEBOUNCE_MS);
+
+  switch (sysState) {
+    case SYS_RUNNING:
+      if (proxConfirmed && proxReady) {
+        proxReady      = false;
+        sysState       = SYS_WAIT_CAMERA;
+        stateStartTime = now;
+        triggerSent    = false;
+        Serial.println("[TIEM CAN 1] Phat hien vat -> Dung bang tai, cho Camera nhan dien...");
+        updateConveyorState();
+      }
+      break;
+
+    case SYS_WAIT_CAMERA:
+      // Đợi vật dừng hẳn (0.3s) rồi gửi lệnh DETECT lên MQTT cho Python chụp ảnh
+      if (!triggerSent && (now - stateStartTime >= CAMERA_SETTLE_MS)) {
+        triggerSent = true;
+        if (mqttClient.connected()) {
+          mqttClient.publish(TOPIC_TRIGGER, "DETECT");
+          Serial.println("[MQTT TX] Da gui lenh DETECT cho Camera Python.");
+        } else {
+          Serial.println("[CANH BAO] Chua co MQTT! Ban co the go giay/lon/nhua/khac tren Serial de test.");
+        }
+      }
+
+      // Chống treo băng tải: quá 6 giây không nhận được kết quả từ Camera -> mặc định "khac"
+      if (now - stateStartTime >= CAMERA_TIMEOUT_MS) {
+        Serial.println("[TIMEOUT] Camera khong phan hoi sau 6s -> Mac dinh cho vao Ro 4 (khac).");
+        applyCameraResult("khac", now);
+      }
+      break;
+
+    case SYS_SERVO_SETTLE:
+      // Đợi 0.3s sau khi quay Servo rồi bật lại băng tải đẩy vật đi
+      if (now - stateStartTime >= SERVO_SETTLE_MS) {
+        sysState = SYS_RUNNING;
+        Serial.println("[HE THONG] Bang tai chay tiep de dua vat vao ro.");
+        updateConveyorState();
+      }
+      break;
+  }
+}
+
+// ==================== LOGIC 4 RỔ & TRẢ SERVO VỀ 0 ĐỘ ====================
+void processBins(unsigned long now) {
+bool dataChanged  = false;
+  bool alertChanged = false;
+
+  for (int b = 0; b < 4; b++) {
+    bool rawBin = (digitalRead(BIN_PINS[b]) == SENSOR_ACTIVE);
+
+    if (rawBin) {
+      binInactiveSince[b] = 0;
+      if (binActiveSince[b] == 0) binActiveSince[b] = now;
+    } else {
+      binActiveSince[b] = 0;
+      if (binInactiveSince[b] == 0) binInactiveSince[b] = now;
+    }
+
+    bool binConfirmedActive = (binActiveSince[b] != 0) &&
+                              (now - binActiveSince[b] >= BIN_DETECT_MS);
+    bool binConfirmedClear  = (binInactiveSince[b] != 0) &&
+                              (now - binInactiveSince[b] >= BIN_RELEASE_MS);
+
+    if (binConfirmedActive) {
+      // Rổ 1 (Giấy), Rổ 2 (Lon), Rổ 3 (Nhựa): Vật rơi vào rổ -> trả Servo tương ứng về 0 độ
+      if (b < 3 && servoWaitingBin[b] &&
+          (now - conveyorResumedAt >= BIN_GUARD_DELAY_MS)) {
+        servos[b].write(SERVO_HOME_ANGLE);
+        servoWaitingBin[b] = false;
+        Serial.printf("[RO %d] Vat da roi vao ro -> Servo %d quay ve %d do.\n",
+                      b + 1, b + 1, SERVO_HOME_ANGLE);
+      }
+
+      // Đếm số lượng rác rơi vào cả 4 rổ (bao gồm Rổ 4 nhận vật khác)
+      if (!binBlocked[b]) {
+        binBlocked[b]    = true;
+        binBlockStart[b] = now;
+        binCount[b]++;
+        dataChanged = true;
+        Serial.printf("[RO %d] Tong so rac: %lu\n", b + 1, binCount[b]);
+      }
+
+      // Bị che liên tục quá 10 giây -> Cảnh báo đầy rác
+      if (!binFull[b] && (now - binBlockStart[b] >= FULL_BIN_TIME_MS)) {
+        binFull[b]   = true;
+        alertChanged = true;
+        Serial.printf(">>> [CANH BAO] RO %d DAY RAC (qua 10 giay)! <<<\n", b + 1);
+      }
+    } else if (binConfirmedClear) {
+      if (binBlocked[b]) {
+        binBlocked[b] = false;
+        if (binFull[b]) {
+          binFull[b]   = false;
+          alertChanged = true;
+          Serial.printf("[RO %d] Da don rac -> Tat canh bao day.\n", b + 1);
+        }
+      }
+    }
+  }
+
+  if (dataChanged)  publishData();
+  if (alertChanged) publishAlert();
+}
+
+// ==================== TEST NHANH BẰNG SERIAL MONITOR (KHÔNG CẦN PYTHON) ====================
+void handleSerialTest(unsigned long now) {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    if (cmd.length() > 0 && sysState == SYS_WAIT_CAMERA) {
+      Serial.printf("[SERIAL TEST] Gia lap ket qua Camera: %s\n", cmd.c_str());
+      applyCameraResult(cmd, now);
+    }
+  }
+}
+
+// ==================== SETUP & LOOP ====================
 void setup() {
   Serial.begin(115200);
-  for (int pin : SENSOR_PINS) pinMode(pin, INPUT_PULLUP);
-  pinMode(OPTO_GPIO, INPUT_PULLUP);
-  // Do not configure RELAY_GPIO as OUTPUT: GPIO34 is input-only on classic ESP32.
-  for (int i = 0; i < SERVO_COUNT; ++i) {
+  delay(300);
+  Serial.println("\n=== HE THONG PHAN LOAI RAC BANG CAMERA + MQTT ===");
+
+  // 1. Bật Relay chạy băng tải ngay khi cấp nguồn (cầu H)
+  digitalWrite(PIN_RELAY_1, MOTOR_REVERSE ? RELAY_OFF : RELAY_ON);
+  digitalWrite(PIN_RELAY_2, MOTOR_REVERSE ? RELAY_ON  : RELAY_OFF);
+  pinMode(PIN_RELAY_1, OUTPUT);
+  pinMode(PIN_RELAY_2, OUTPUT);
+  conveyorRunning = true;
+// 2. Cấu hình Tiệm cận 1 & 4 cảm biến rổ
+  pinMode(PIN_PROX_1, INPUT_PULLUP);
+  for (int b = 0; b < 4; b++) pinMode(BIN_PINS[b], INPUT_PULLUP);
+
+  // 3. Cấu hình 3 Servo về góc chờ 0 độ
+  ESP32PWM::allocateTimer(0);
+  ESP32PWM::allocateTimer(1);
+  ESP32PWM::allocateTimer(2);
+  ESP32PWM::allocateTimer(3);
+  for (int i = 0; i < 3; i++) {
     servos[i].setPeriodHertz(50);
     servos[i].attach(SERVO_PINS[i], 500, 2400);
     servos[i].write(SERVO_HOME_ANGLE);
   }
 
-  connectWifi();
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setBufferSize(1024);
-  mqtt.setCallback(handleCommand);
-  connectMqtt();
+  // 4. Cấu hình MQTT & Wi-Fi
+  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
+  mqttClient.setCallback(mqttCallback);
+  mqttClient.setBufferSize(512);
+  mqttClient.setSocketTimeout(2);
+  initWiFi();
+
+  Serial.println("He thong san sang. Bang tai dang chay.");
 }
 
 void loop() {
-  if (WiFi.status() != WL_CONNECTED) connectWifi();
-  if (!mqtt.connected()) {
-    static unsigned long retryAt = 0;
-    if (millis() - retryAt > 3000) {
-      retryAt = millis();
-      connectMqtt();
-    }
-  } else {
-    mqtt.loop();
-    if (millis() - lastStatusMs >= STATUS_INTERVAL_MS) {
-      lastStatusMs = millis();
-      publishStatus();
-    }
-  }
+  unsigned long now = millis();
+  if (now == 0) now = 1;
+
+  processCameraStation(now);
+  processBins(now);
+  handleSerialTest(now);
+  maintainMQTT(now);
 }

@@ -1,12 +1,23 @@
+import http.client
 import os
 from pathlib import Path
+import threading
 import tempfile
 import unittest
 from webcam_detect import (
+    LatestFrame,
+    RoiEditor,
+    classify_detection,
+    create_stream_server,
+    default_roi,
     detected_waste,
     find_latest_weights,
     mixed_waste_detection,
     open_camera,
+    parse_camera_selection,
+    result_publish_due,
+    load_roi_config,
+    save_roi_config,
 )
 
 
@@ -123,11 +134,44 @@ class CameraBackendTests(unittest.TestCase):
             open_camera(FakeOpenCV(captures), 0)
 
 
+class CameraStreamTests(unittest.TestCase):
+    def test_mjpeg_endpoint_streams_latest_jpeg(self):
+        frame_buffer = LatestFrame()
+        server = create_stream_server(frame_buffer, "127.0.0.1", 0)
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+        try:
+            connection.request("GET", "/stream")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertIn("multipart/x-mixed-replace", response.getheader("Content-Type"))
+            frame_buffer.update(b"test-jpeg")
+            self.assertEqual(response.read(1), b"-")
+        finally:
+            connection.close()
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+
+
 class WebcamDetectionTests(unittest.TestCase):
-    def test_no_detections_is_mixed_waste(self):
+    def test_accepts_only_camera_zero_or_one_selection_commands(self):
+        self.assertEqual(parse_camera_selection("CAMERA:0"), 0)
+        self.assertEqual(parse_camera_selection("camera:1"), 1)
+        self.assertIsNone(parse_camera_selection("CAMERA:2"))
+        self.assertIsNone(parse_camera_selection("START"))
+
+    def test_no_detection_does_not_create_waste_classification(self):
         result = FakeResult({0: "can"}, FakeBoxes())
 
         self.assertEqual(detected_waste(result), (None, None))
+        self.assertEqual(classify_detection(result), (None, None))
+
+    def test_continuous_result_publish_is_rate_limited(self):
+        self.assertTrue(result_publish_due(10.0, None))
+        self.assertFalse(result_publish_due(10.4, 10.0))
+        self.assertTrue(result_publish_due(10.5, 10.0))
 
     def test_highest_confidence_supported_detection_is_selected(self):
         result = FakeResult(
@@ -136,6 +180,55 @@ class WebcamDetectionTests(unittest.TestCase):
         )
 
         self.assertEqual(detected_waste(result), ("nhua", 0.9))
+
+    def test_confidence_below_threshold_is_mixed_and_threshold_is_inclusive(self):
+        low_confidence = FakeResult(
+            {0: "can"},
+            FakeBoxes(classes=[0], confidences=[0.49]),
+        )
+        at_threshold = FakeResult(
+            {0: "can"},
+            FakeBoxes(classes=[0], confidences=[0.5]),
+        )
+
+        self.assertEqual(detected_waste(low_confidence, 0.5), (None, 0.49))
+        self.assertEqual(detected_waste(at_threshold, 0.5), ("lon", 0.5))
+        self.assertEqual(classify_detection(low_confidence, 0.5), ("khac", 0.49))
+        self.assertEqual(classify_detection(at_threshold, 0.5), ("lon", 0.5))
+
+    def test_default_roi_scales_with_camera_frame(self):
+        class FakeFrame:
+            shape = (480, 640, 3)
+
+        self.assertEqual(default_roi(FakeFrame()), (154, 125, 377, 345))
+
+    def test_roi_editor_moves_box_and_saves_it_to_config(self):
+        class FakeCV2:
+            EVENT_LBUTTONDOWN = 1
+            EVENT_MOUSEMOVE = 2
+            EVENT_LBUTTONUP = 3
+
+        class FakeFrame:
+            shape = (480, 640, 3)
+
+        frame = FakeFrame()
+        roi = default_roi(frame)
+        editor = RoiEditor(FakeCV2(), roi, frame)
+        editor.handle_mouse(FakeCV2.EVENT_LBUTTONDOWN, 200, 200, 0, None)
+        editor.handle_mouse(FakeCV2.EVENT_MOUSEMOVE, 220, 230, 0, None)
+        editor.handle_mouse(FakeCV2.EVENT_LBUTTONUP, 220, 230, 0, None)
+        self.assertEqual(editor.roi, (174, 135, 377, 345))
+        self.assertNotEqual(editor.roi, editor.saved_roi)
+
+        editor.handle_mouse(FakeCV2.EVENT_LBUTTONDOWN, 40, 60, 0, None)
+        editor.handle_mouse(FakeCV2.EVENT_LBUTTONUP, 40, 60, 0, None)
+        self.assertTrue(editor.consume_save_request())
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "roi_config.json"
+            save_roi_config(config_path, editor.roi, frame)
+            editor.mark_saved()
+            self.assertEqual(load_roi_config(config_path, frame), editor.roi)
+            self.assertEqual(editor.saved_roi, editor.roi)
 
     def test_unknown_model_class_is_mixed_waste(self):
         result = FakeResult({0: "unknown"}, FakeBoxes(classes=[0], confidences=[0.8]))

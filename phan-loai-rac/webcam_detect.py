@@ -4,7 +4,12 @@ From the phan-loai-rac directory:
     python webcam_detect.py --device 0
 """
 import argparse
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
+import queue
+import threading
 import time
 
 
@@ -16,6 +21,81 @@ CLASS_TO_WASTE_CODE = {
     "nhua": "nhua",
     "giay": "giay",
 }
+DEFAULT_MQTT_ROOT = "nhom7httm/esp32-01"
+DEFAULT_CONFIDENCE_THRESHOLD = 0.5
+MIN_INFERENCE_CONFIDENCE = 0.001
+RESULT_PUBLISH_INTERVAL = 0.5
+DEFAULT_ROI_BOUNDS = (0.24, 0.26, 0.83, 0.98)
+ROI_CONFIG_PATH = Path(__file__).resolve().with_name("roi_config.json")
+
+
+class LatestFrame:
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.jpeg = None
+        self.version = 0
+
+    def update(self, jpeg):
+        with self.condition:
+            self.jpeg = jpeg
+            self.version += 1
+            self.condition.notify_all()
+
+    def wait_for_update(self, version):
+        with self.condition:
+            self.condition.wait_for(lambda: self.version > version, timeout=1)
+            if self.version <= version:
+                return None, version
+            return self.jpeg, self.version
+
+
+def create_stream_server(frame_buffer, host, port):
+    class StreamHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?", 1)[0] != "/stream":
+                self.send_error(404)
+                return
+
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.end_headers()
+
+            version = 0
+            try:
+                while True:
+                    jpeg, version = frame_buffer.wait_for_update(version)
+                    if jpeg is None:
+                        continue
+                    self.wfile.write(
+                        b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                        + str(len(jpeg)).encode("ascii")
+                        + b"\r\n\r\n"
+                        + jpeg
+                        + b"\r\n"
+                    )
+                    self.wfile.flush()
+            except OSError:
+                pass
+
+        def log_message(self, _format, *_args):
+            return
+
+    server = ThreadingHTTPServer((host, port), StreamHandler)
+    server.daemon_threads = True
+    return server
+
+
+def parse_camera_selection(message):
+    """Return a valid camera index from a CAMERA:n command, otherwise None."""
+    command = str(message).strip().upper()
+    if not command.startswith("CAMERA:"):
+        return None
+    try:
+        camera = int(command.split(":", 1)[1])
+    except ValueError:
+        return None
+    return camera if camera in (0, 1) else None
 
 
 def find_latest_weights(runs_dir=None):
@@ -62,8 +142,8 @@ def open_camera(cv2, camera_index):
     )
 
 
-def detected_waste(result):
-    """Return the highest-confidence supported class, or None for mixed waste."""
+def detected_waste(result, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD):
+    """Return a supported class only when its confidence meets the threshold."""
     boxes = result.boxes
     if boxes is None or len(boxes) == 0:
         return None, None
@@ -71,6 +151,8 @@ def detected_waste(result):
     confidence_index = int(boxes.conf.argmax().item())
     class_id = int(boxes.cls[confidence_index].item())
     confidence = float(boxes.conf[confidence_index].item())
+    if confidence < confidence_threshold:
+        return None, confidence
     names = result.names
     try:
         class_name = names[class_id] if isinstance(names, (list, tuple)) else names[class_id]
@@ -78,6 +160,109 @@ def detected_waste(result):
         return None, confidence
     code = CLASS_TO_WASTE_CODE.get(str(class_name).strip().casefold())
     return code, confidence
+
+
+def classify_detection(result, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD):
+    boxes = result.boxes
+    if boxes is None or len(boxes) == 0:
+        return None, None
+    waste_code, confidence = detected_waste(result, confidence_threshold)
+    return waste_code or "khac", confidence
+
+
+def default_roi(frame):
+    return roi_from_bounds(DEFAULT_ROI_BOUNDS, frame)
+
+
+def roi_from_bounds(bounds, frame):
+    height, width = frame.shape[:2]
+    left_ratio, top_ratio, right_ratio, bottom_ratio = bounds
+    left = round(width * left_ratio)
+    top = round(height * top_ratio)
+    right = round(width * right_ratio)
+    bottom = round(height * bottom_ratio)
+    return left, top, max(1, right - left), max(1, bottom - top)
+
+
+def load_roi_config(config_path, frame):
+    if not config_path.exists():
+        return default_roi(frame)
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        bounds = tuple(float(config[key]) for key in ("left", "top", "right", "bottom"))
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"Khong doc duoc cau hinh ROI {config_path}: {exc}") from exc
+    if not (
+        0 <= bounds[0] < bounds[2] <= 1
+        and 0 <= bounds[1] < bounds[3] <= 1
+    ):
+        raise RuntimeError(f"Cau hinh ROI khong hop le trong {config_path}.")
+    return roi_from_bounds(bounds, frame)
+
+
+def save_roi_config(config_path, roi, frame):
+    height, width = frame.shape[:2]
+    x, y, roi_width, roi_height = roi
+    bounds = {
+        "left": x / width,
+        "top": y / height,
+        "right": (x + roi_width) / width,
+        "bottom": (y + roi_height) / height,
+    }
+    config_path.write_text(json.dumps(bounds, indent=2), encoding="utf-8")
+
+
+class RoiEditor:
+    SAVE_BUTTON = (12, 44, 148, 84)
+
+    def __init__(self, cv2, roi, frame):
+        self.cv2 = cv2
+        self.frame_height, self.frame_width = frame.shape[:2]
+        self.roi = roi
+        self.saved_roi = roi
+        self.drag_offset = None
+        self.save_button_pressed = False
+        self.save_requested = False
+
+    def update_frame(self, frame, roi):
+        self.frame_height, self.frame_width = frame.shape[:2]
+        self.roi = roi
+        self.saved_roi = roi
+        self.drag_offset = None
+        self.save_button_pressed = False
+        self.save_requested = False
+
+    def handle_mouse(self, event, x, y, _flags, _param):
+        button_left, button_top, button_right, button_bottom = self.SAVE_BUTTON
+        if event == self.cv2.EVENT_LBUTTONDOWN:
+            if button_left <= x <= button_right and button_top <= y <= button_bottom:
+                self.save_button_pressed = True
+                return
+            roi_x, roi_y, roi_width, roi_height = self.roi
+            if roi_x <= x <= roi_x + roi_width and roi_y <= y <= roi_y + roi_height:
+                self.drag_offset = (x - roi_x, y - roi_y)
+        elif event == self.cv2.EVENT_MOUSEMOVE and self.drag_offset is not None:
+            offset_x, offset_y = self.drag_offset
+            roi_x, roi_y, roi_width, roi_height = self.roi
+            new_x = max(0, min(self.frame_width - roi_width, x - offset_x))
+            new_y = max(0, min(self.frame_height - roi_height, y - offset_y))
+            self.roi = (new_x, new_y, roi_width, roi_height)
+        elif event == self.cv2.EVENT_LBUTTONUP:
+            if self.save_button_pressed:
+                self.save_requested = (
+                    button_left <= x <= button_right
+                    and button_top <= y <= button_bottom
+                )
+            self.save_button_pressed = False
+            self.drag_offset = None
+
+    def consume_save_request(self):
+        requested = self.save_requested
+        self.save_requested = False
+        return requested
+
+    def mark_saved(self):
+        self.saved_roi = self.roi
 
 
 def mixed_waste_detection(result):
@@ -116,6 +301,25 @@ def draw_mixed_detection(cv2, image, detection):
     )
 
 
+def camera_status(client, topic_root, camera, online, recognition):
+    if client is None or not client.is_connected():
+        return
+    payload = {
+        "camera": camera,
+        "online": online,
+        "recognition": recognition,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    return client.publish(f"{topic_root.rstrip('/')}/camera", json.dumps(payload), qos=1, retain=True)
+
+
+def result_publish_due(now, last_published_at):
+    return (
+        last_published_at is None
+        or now - last_published_at >= RESULT_PUBLISH_INTERVAL
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -124,8 +328,13 @@ def main():
         default=find_latest_weights(),
         help="Duong dan toi best.pt (mac dinh: run YOLO moi nhat)",
     )
-    parser.add_argument("--camera", type=int, default=0, help="Chi so webcam (mac dinh 0)")
-    parser.add_argument("--conf", type=float, default=0.25, help="Nguong confidence tu 0 den 1")
+    parser.add_argument("--camera", type=int, choices=(0, 1), default=0, help="Camera ban dau (mac dinh 0; HMI co the chuyen camera)")
+    parser.add_argument(
+        "--conf",
+        type=float,
+        default=DEFAULT_CONFIDENCE_THRESHOLD,
+        help="Nguong confidence tu 0 den 1; thap hon nguong se vao rac tong hop",
+    )
     parser.add_argument(
         "--fallback-weights",
         default="yolov8n.pt",
@@ -139,6 +348,11 @@ def main():
     )
     parser.add_argument("--imgsz", type=int, default=640, help="Kich thuoc anh inference")
     parser.add_argument("--device", default="0", help="GPU, vi du 0; hoac cpu")
+    parser.add_argument("--broker", default="broker.hivemq.com", help="MQTT broker (mac dinh: broker HMI)")
+    parser.add_argument("--port", type=int, default=1883, help="Cong MQTT TCP")
+    parser.add_argument("--topic-root", default=DEFAULT_MQTT_ROOT, help="Topic goc dung chung voi HMI va ESP32")
+    parser.add_argument("--stream-host", default="127.0.0.1", help="Dia chi phat luong video (mac dinh chi may nay)")
+    parser.add_argument("--stream-port", type=int, default=8766, help="Cong phat luong video cho HMI")
     args = parser.parse_args()
 
     weights = args.weights.resolve()
@@ -167,84 +381,215 @@ def main():
         parser.error(f"Thieu thu vien inference: {exc}. Cai bang: pip install ultralytics")
 
     try:
+        import paho.mqtt.client as mqtt
+    except ImportError:
+        parser.error("Thieu thu vien MQTT: cai bang pip install paho-mqtt")
+
+    messages = queue.Queue()
+    selected_camera = args.camera
+    callback_api = getattr(mqtt, "CallbackAPIVersion", None)
+    if callback_api is None:
+        client = mqtt.Client(client_id=f"ecosort-camera-{int(time.time())}")
+    else:
+        client = mqtt.Client(
+            callback_api_version=callback_api.VERSION2,
+            client_id=f"ecosort-camera-{int(time.time())}",
+        )
+
+    def on_connect(mqtt_client, _userdata, _flags, result_code, _properties=None):
+        if getattr(result_code, "value", result_code) != 0:
+            print(f"MQTT ket noi that bai: ma {result_code}")
+            return
+        root = args.topic_root.rstrip("/")
+        mqtt_client.subscribe(f"{root}/command", qos=1)
+        print(f"MQTT da ket noi; dang nhan dien lien tuc, chon camera tai {root}/command")
+        camera_status(mqtt_client, args.topic_root, selected_camera, True, "detecting")
+
+    def on_message(_mqtt_client, _userdata, message):
+        messages.put((message.topic, message.payload.decode("utf-8", errors="replace")))
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+
+    mqtt_started = False
+    stream_server = None
+    frame_buffer = LatestFrame()
+    try:
+        capture, frame, backend = open_camera(cv2, selected_camera)
+        roi = load_roi_config(ROI_CONFIG_PATH, frame)
+        roi_editor = RoiEditor(cv2, roi, frame)
+        stream_server = create_stream_server(frame_buffer, args.stream_host, args.stream_port)
+        threading.Thread(target=stream_server.serve_forever, daemon=True).start()
+        print(f"Luan camera cho HMI: http://{args.stream_host}:{args.stream_port}/stream")
         model = YOLO(str(weights))
-        capture, frame, backend = open_camera(cv2, args.camera)
-        fallback_model = None
-        mixed_detection = None
-        mixed_detection_expires_at = 0
+        client.connect_async(args.broker, args.port, keepalive=30)
+        client.loop_start()
+        mqtt_started = True
         print(f"Model: {weights}")
         print(
-            f"Camera {args.camera} ({backend}) | device={args.device} | "
-            "nhan U de khoanh va phan loai vat the, Q de thoat"
+            f"Camera {selected_camera} ({backend}) | device={args.device} | "
+            "nhan dien lien tuc; confidence thap hon nguong vao rac tong hop; nhan Q de thoat"
         )
-        status_message = ""
+        camera_status(client, args.topic_root, selected_camera, True, "detecting")
+        last_stream_update = 0
+        last_result_publish = None
+        window_name = "YOLOv8 - nhan dien camera"
+        cv2.namedWindow(window_name)
+        cv2.setMouseCallback(window_name, roi_editor.handle_mouse)
         while True:
-            result = model.predict(
-                source=frame,
-                conf=args.conf,
-                imgsz=args.imgsz,
-                device=args.device,
-                verbose=False,
-            )[0]
-            display_frame = result.plot()
-            if mixed_detection and time.monotonic() < mixed_detection_expires_at:
-                draw_mixed_detection(cv2, display_frame, mixed_detection)
-            elif mixed_detection:
-                mixed_detection = None
-            if status_message:
-                cv2.putText(display_frame, status_message, (12, 28),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 0), 2)
-            cv2.imshow("YOLOv8 - nhan dien camera", display_frame)
-            key = cv2.waitKey(1) & 0xFF
-            if key == ord("q"):
-                break
-            if key in (ord("u"), ord("U")):
-                waste_code, confidence = detected_waste(result)
-                if waste_code is not None:
-                    status_message = f"Nhan dien: {waste_code}"
-                    print(f"Nhận diện: {waste_code} ({confidence:.2f})")
-                else:
-                    if fallback_model is None:
-                        print(
-                            "Đang tải model YOLO tổng quát để tìm box "
-                            f"({args.fallback_weights})..."
-                        )
-                        fallback_model = YOLO(args.fallback_weights)
-                    fallback_result = fallback_model.predict(
-                        source=frame,
-                        conf=args.fallback_conf,
-                        imgsz=args.imgsz,
-                        device=args.device,
-                        verbose=False,
-                    )[0]
-                    mixed_detection = mixed_waste_detection(fallback_result)
-                    if mixed_detection is None:
-                        status_message = "Khong tim thay vat the"
-                        print(
-                            "Không tìm thấy box cho vật thể. Model tổng quát "
-                            "cũng không nhận diện được món này."
-                        )
-                    else:
-                        _, generic_label, generic_confidence = mixed_detection
-                        mixed_detection_expires_at = time.monotonic() + 3
-                        status_message = "RAC TONG HOP"
-                        print(
-                            f"Phân loại: Rác tổng hợp | box: {generic_label} "
-                            f"({generic_confidence:.2f})"
-                        )
+            while True:
+                try:
+                    topic, payload = messages.get_nowait()
+                except queue.Empty:
+                    break
+                requested_camera = parse_camera_selection(payload) if topic.endswith("/command") else None
+                if requested_camera is None:
+                    continue
+                if requested_camera != selected_camera:
+                    try:
+                        new_capture, new_frame, new_backend = open_camera(cv2, requested_camera)
+                    except RuntimeError as exc:
+                        print(f"Khong mo duoc camera {requested_camera}: {exc}")
+                        camera_status(client, args.topic_root, requested_camera, False, "detecting")
+                        continue
+                    capture.release()
+                    capture, frame = new_capture, new_frame
+                    selected_camera, backend = requested_camera, new_backend
+                    roi = load_roi_config(ROI_CONFIG_PATH, frame)
+                    roi_editor.update_frame(frame, roi)
+                    print(f"Da chuyen sang camera {selected_camera} ({backend})")
+                    camera_status(client, args.topic_root, selected_camera, True, "detecting")
+
             success, next_frame = capture.read()
             if not success or next_frame is None:
-                print("Mat frame camera; hay dong va mo lai chuong trinh.")
+                print(f"Mat frame camera {selected_camera}; hay kiem tra ket noi camera.")
+                camera_status(client, args.topic_root, selected_camera, False, "waiting")
                 break
             frame = next_frame
+            roi = roi_editor.roi
+            roi_x, roi_y, roi_width, roi_height = roi
+            roi_bounds = (roi_x, roi_y, roi_width, roi_height)
+            inference_frame = frame[roi_y:roi_y + roi_height, roi_x:roi_x + roi_width]
+            result = model.predict(
+                source=inference_frame,
+                conf=min(args.conf, MIN_INFERENCE_CONFIDENCE),
+                imgsz=args.imgsz,
+                device=args.device,
+                max_det=1,
+                verbose=False,
+            )[0]
+            label, confidence = classify_detection(result, args.conf)
+            now = time.monotonic()
+            if label is not None and result_publish_due(now, last_result_publish):
+                client.publish(f"{args.topic_root.rstrip('/')}/result", label, qos=1, retain=False)
+                print(f"Nhan dien: {label}" + (f" ({confidence:.2f})" if confidence is not None else ""))
+                last_result_publish = now
+            display_frame = frame.copy()
+            if label is None:
+                cv2.putText(
+                    display_frame,
+                    "KHONG PHAT HIEN VAT",
+                    (12, 28),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.65,
+                    (255, 255, 255),
+                    2,
+                )
+            elif label != "khac":
+                annotated = result.plot()
+                if roi_bounds:
+                    roi_x, roi_y, roi_width, roi_height = roi_bounds
+                    display_frame[roi_y:roi_y + roi_height, roi_x:roi_x + roi_width] = annotated
+                else:
+                    display_frame = annotated
+            else:
+                detection = mixed_waste_detection(result)
+                detection_frame = (
+                    display_frame[roi_y:roi_y + roi_height, roi_x:roi_x + roi_width]
+                    if roi_bounds
+                    else display_frame
+                )
+                if detection:
+                    draw_mixed_detection(cv2, detection_frame, detection)
+                else:
+                    cv2.putText(
+                        detection_frame,
+                        "RAC TONG HOP",
+                        (12, 28),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.65,
+                        (0, 0, 255),
+                        2,
+                    )
+            cv2.rectangle(
+                display_frame,
+                (roi_x, roi_y),
+                (roi_x + roi_width, roi_y + roi_height),
+                (0, 255, 255),
+                2,
+            )
+            cv2.putText(
+                display_frame,
+                "KEO BOX DE DI CHUYEN",
+                (roi_x, max(roi_y - 10, 20)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (0, 255, 255),
+                2,
+            )
+            button_left, button_top, button_right, button_bottom = RoiEditor.SAVE_BUTTON
+            button_color = (0, 180, 0) if roi_editor.roi == roi_editor.saved_roi else (0, 140, 255)
+            cv2.rectangle(
+                display_frame,
+                (button_left, button_top),
+                (button_right, button_bottom),
+                button_color,
+                -1,
+            )
+            cv2.putText(
+                display_frame,
+                "LUU BOX",
+                (button_left + 24, button_bottom - 12),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.65,
+                (255, 255, 255),
+                2,
+            )
+            if now - last_stream_update >= 0.08:
+                encoded, jpeg = cv2.imencode(".jpg", display_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                if encoded:
+                    frame_buffer.update(jpeg.tobytes())
+                    last_stream_update = now
+            cv2.imshow(window_name, display_frame)
+            key = cv2.waitKey(1) & 0xFF
+            if roi_editor.consume_save_request():
+                try:
+                    save_roi_config(ROI_CONFIG_PATH, roi_editor.roi, frame)
+                except OSError as exc:
+                    print(f"Luu ROI that bai: {exc}")
+                else:
+                    roi_editor.mark_saved()
+                    print(f"Da luu ROI vao {ROI_CONFIG_PATH}")
+            if key == ord("q"):
+                break
     except KeyboardInterrupt:
         print("\nDa dung nhan dien.")
     except RuntimeError as exc:
         parser.error(str(exc))
     finally:
+        if stream_server is not None:
+            stream_server.shutdown()
+            stream_server.server_close()
         if "capture" in locals():
             capture.release()
             cv2.destroyAllWindows()
+        if client.is_connected():
+            status = camera_status(client, args.topic_root, selected_camera, False, "offline")
+            if status is not None:
+                status.wait_for_publish(timeout=2)
+        client.disconnect()
+        if mqtt_started:
+            client.loop_stop()
 
 
 if __name__ == "__main__":

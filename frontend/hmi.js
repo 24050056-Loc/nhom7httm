@@ -8,7 +8,7 @@
     { key: 'paper', label: 'Giấy', sub: 'Giấy · bìa · hộp giấy', icon: '▤', color: '#78b9ff', aliases: ['paper', 'giay', 'giấy'] },
     { key: 'mixed', label: 'Hỗn hợp', sub: 'Chưa nhận diện rõ', icon: '◈', color: '#bd9bfa', aliases: ['mixed', 'other', 'hon_hop', 'hỗn hợp'] }
   ];
-  const WASTE_NAMES = { plastic: 'Nhựa', nhua: 'Nhựa', lon: 'Lon', can: 'Lon', metal: 'Lon', paper: 'Giấy', giay: 'Giấy', mixed: 'Hỗn hợp', hon_hop: 'Hỗn hợp', other: 'Hỗn hợp' };
+  const WASTE_NAMES = { plastic: 'Nhựa', nhua: 'Nhựa', lon: 'Lon', can: 'Lon', metal: 'Lon', paper: 'Giấy', giay: 'Giấy', mixed: 'Hỗn hợp', hon_hop: 'Hỗn hợp', other: 'Hỗn hợp', khac: 'Hỗn hợp' };
   const STATUS_NAMES = { normal: 'Bình thường', binh_thuong: 'Bình thường', ok: 'Bình thường', sap_day: 'Sắp đầy', warning: 'Sắp đầy', nearly_full: 'Sắp đầy', full: 'Đầy', day: 'Đầy', error: 'Lỗi', loi: 'Lỗi' };
   const DEFAULT_URL = 'ws://broker.hivemq.com:8000/mqtt';
   const $ = (id) => document.getElementById(id);
@@ -16,7 +16,8 @@
     client: null, connected: false, mode: null, conveyor: null,
     sensors: Object.fromEntries(Object.keys(SENSOR_PINS).map((n) => [n, null])),
     opto: null, bins: {}, lastWaste: null, device: 'esp32-01', lastSeen: 0,
-    reportedOnline: null, events: []
+    reportedOnline: null, camera: 0, cameraOnline: null, cameraStreamOnline: false, proximity: null,
+    recognition: 'waiting', events: []
   };
 
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -102,6 +103,55 @@
     $('waste-confidence').textContent = Number.isFinite(confidence) ? `Độ tin cậy ${(confidence <= 1 ? confidence * 100 : confidence).toFixed(1)}%` : `Nhận lúc ${stamp(state.lastWaste.at ?? state.lastWaste.timestamp)}`;
   }
 
+  function renderCamera() {
+    [0, 1].forEach((index) => {
+      const button = $(`camera-${index}`);
+      button.classList.toggle('selected', state.camera === index);
+      button.setAttribute('aria-pressed', String(state.camera === index));
+      button.disabled = !state.connected;
+    });
+    const indicator = $('camera-indicator');
+    const cameraOnline = state.cameraStreamOnline || state.cameraOnline === true;
+    indicator.className = `camera-indicator ${cameraOnline ? 'online' : state.cameraOnline === false ? 'offline' : ''}`;
+    $('camera-status').textContent = cameraOnline
+      ? `Camera ${state.camera} đang phát hình`
+      : state.cameraOnline === false
+        ? `Camera ${state.camera} chưa mở`
+        : `Camera ${state.camera} · chờ trạng thái`;
+    $('proximity-status').textContent = state.recognition === 'detecting'
+      ? 'Model đang nhận diện liên tục'
+      : state.proximity === true
+        ? 'Tiệm cận: đã phát hiện vật'
+        : state.proximity === false
+          ? 'Tiệm cận: chưa phát hiện vật'
+          : 'Chờ trạng thái tiệm cận';
+  }
+
+  function initCameraStream() {
+    const image = $('camera-feed');
+    const placeholder = $('camera-feed-empty');
+    const host = window.location.hostname || 'localhost';
+    const streamUrl = `http://${host}:8766/stream`;
+    let retryTimer = null;
+    const connect = () => { image.src = `${streamUrl}?t=${Date.now()}`; };
+
+    image.addEventListener('load', () => {
+      state.cameraStreamOnline = true;
+      placeholder.classList.add('hidden');
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
+      renderCamera();
+    });
+    image.addEventListener('error', () => {
+      state.cameraStreamOnline = false;
+      placeholder.classList.remove('hidden');
+      placeholder.innerHTML = 'Không kết nối được luồng camera<br><small>Chạy webcam_detect.py rồi thử lại</small>';
+      renderCamera();
+      if (!retryTimer) retryTimer = setTimeout(connect, 3000);
+    });
+    connect();
+  }
+
   function renderConnection() {
     const pill = $('mqtt-pill');
     pill.className = `connection-pill ${state.connected ? 'online' : ''}`;
@@ -131,6 +181,14 @@
   }
 
   function handlePayload(topic, payload) {
+    if (topic.endsWith('/trigger')) return;
+    if (topic.endsWith('/result')) {
+      state.lastWaste = { type: payload.trim() };
+      renderWaste();
+      addEvent('Phân loại rác', wasteName(payload.trim()), 'Máy tính');
+      renderConnection();
+      return;
+    }
     let message;
     try { message = JSON.parse(payload); }
     catch { addEvent('Bản tin không phải JSON', payload.slice(0, 100), topic); return; }
@@ -150,7 +208,10 @@
       updateBins(message.bins ?? message);
       const waste = message.lastWaste ?? message.last_waste ?? message.detection;
       if (waste) state.lastWaste = typeof waste === 'string' ? { type: waste } : waste;
-      renderSensors(); renderWaste(); renderControls(); renderConnection();
+      if (message.camera === 0 || message.camera === 1) state.camera = message.camera;
+      if (message.proximity !== undefined || message.prox !== undefined) state.proximity = isActive(message.proximity ?? message.prox);
+      if (message.recognition) state.recognition = String(message.recognition);
+      renderSensors(); renderWaste(); renderControls(); renderConnection(); renderCamera();
       return;
     }
 
@@ -178,6 +239,13 @@
       renderConnection(); return;
     }
 
+    if (topic.endsWith('/camera')) {
+      if (message.camera === 0 || message.camera === 1) state.camera = message.camera;
+      if (message.online !== undefined) state.cameraOnline = Boolean(message.online);
+      if (message.recognition) state.recognition = String(message.recognition);
+      renderCamera(); renderConnection(); return;
+    }
+
     if (topic.endsWith('/ack')) {
       addEvent(message.ok === false ? 'Lệnh bị từ chối' : 'ESP32 xác nhận', message.message ?? message.command ?? payload.slice(0, 100), state.device, message.timestamp ?? message.ts);
       renderConnection();
@@ -196,6 +264,20 @@
     state.client.publish(`${root}/command`, JSON.stringify(payload), { qos: 1, retain: false }, (error) => {
       if (error) addEvent('Lỗi gửi lệnh', error.message, 'HMI');
       else addEvent('Đã gửi lệnh', command.command, 'HMI');
+    });
+  }
+
+  function selectCamera(index) {
+    if (!state.connected || !state.client || ![0, 1].includes(index)) return;
+    const root = $('topic-root').value.trim().replace(/\/+$/, '');
+    state.client.publish(`${root}/command`, `CAMERA:${index}`, { qos: 1, retain: false }, (error) => {
+      if (error) {
+        addEvent('Lỗi gửi lệnh', error.message, 'HMI');
+        return;
+      }
+      state.camera = index;
+      renderCamera();
+      addEvent('Đã gửi lệnh', `Chọn camera ${index}`, 'HMI');
     });
   }
 
@@ -220,12 +302,12 @@
         if (error) $('form-message').textContent = `Kết nối được nhưng đăng ký topic lỗi: ${error.message}`;
         else $('form-message').textContent = `Đã kết nối và theo dõi ${root}/#`;
       });
-      renderConnection(); renderControls();
+      renderConnection(); renderControls(); renderCamera();
     });
     client.on('reconnect', () => { $('form-message').textContent = 'Mất kết nối, đang thử kết nối lại…'; });
-    client.on('offline', () => { state.connected = false; renderConnection(); renderControls(); });
-    client.on('close', () => { state.connected = false; renderConnection(); renderControls(); });
-    client.on('error', (error) => { $('form-message').textContent = `MQTT: ${error.message}`; renderConnection(); });
+    client.on('offline', () => { state.connected = false; renderConnection(); renderControls(); renderCamera(); });
+    client.on('close', () => { state.connected = false; renderConnection(); renderControls(); renderCamera(); });
+    client.on('error', (error) => { $('form-message').textContent = `MQTT: ${error.message}`; renderConnection(); renderCamera(); });
     client.on('message', (topic, bytes) => handlePayload(topic, bytes.toString()));
   }
 
@@ -250,7 +332,7 @@
       if (state.client) state.client.end(true);
       state.client = null; state.connected = false;
       $('form-message').textContent = 'Đã ngắt MQTT.';
-      renderConnection(); renderControls();
+      renderConnection(); renderControls(); renderCamera();
     });
   }
 
@@ -260,7 +342,9 @@
     $('mode-auto').addEventListener('click', () => sendCommand({ command: 'set_mode', mode: 'auto' }));
     $('mode-manual').addEventListener('click', () => sendCommand({ command: 'set_mode', mode: 'manual' }));
     $('clear-events').addEventListener('click', () => { state.events = []; $('event-list').innerHTML = '<tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr>'; });
-    renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderConnection(); initDialog();
+    $('camera-0').addEventListener('click', () => selectCamera(0));
+    $('camera-1').addEventListener('click', () => selectCamera(1));
+    renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderConnection(); renderCamera(); initCameraStream(); initDialog();
   }
   init();
 })();

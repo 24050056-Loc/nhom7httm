@@ -58,6 +58,26 @@
           <article class="metric-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 9</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
         </section>
 
+        <section class="panel camera-panel" aria-label="Điều khiển camera nhận diện">
+          <div class="camera-copy">
+            <div class="eyebrow">CAMERA & NHẬN DIỆN</div>
+            <h2>Camera luôn bật · nhận diện liên tục</h2>
+            <p>Mô hình phân loại liên tục trên hình ảnh camera; không cần tín hiệu từ cảm biến tiệm cận để nhận diện.</p>
+            <div class="camera-status"><span class="camera-indicator" id="camera-indicator"></span><span id="camera-status">Chờ kết nối camera</span><span class="camera-divider">·</span><span id="proximity-status">Chờ tín hiệu tiệm cận</span></div>
+          </div>
+          <div class="camera-preview">
+            <img id="camera-feed" alt="Luồng hình ảnh camera trực tiếp">
+            <div class="camera-preview-empty" id="camera-feed-empty">Đang chờ webcam<br><small>Chạy webcam_detect.py để xem hình trực tiếp</small></div>
+          </div>
+          <div class="camera-select">
+            <span>CHỌN CAMERA</span>
+            <div class="segmented" role="group" aria-label="Chọn camera">
+              <button type="button" class="selected" id="camera-0" aria-pressed="true" disabled>Camera 0</button>
+              <button type="button" id="camera-1" aria-pressed="false" disabled>Camera 1</button>
+            </div>
+          </div>
+        </section>
+
         <section class="section-block bins-section">
           <div class="section-heading"><div><div class="eyebrow">TÌNH TRẠNG PHÂN LOẠI</div><h2>Trạng thái các ngăn</h2></div><div class="section-note"><span class="live-dot"></span> Cập nhật qua MQTT</div></div>
           <div class="bin-grid" id="bin-grid"></div>
@@ -98,7 +118,7 @@
       <div class="form-two"><label>Topic gốc<input id="topic-root" value="nhom7httm/esp32-01" required></label><label>Client ID<input id="client-id" required></label></div>
       <div class="form-two"><label>Tài khoản <span class="optional">(nếu có)</span><input id="mqtt-user" autocomplete="username"></label><label>Mật khẩu <span class="optional">(nếu có)</span><input id="mqtt-pass" type="password" autocomplete="current-password"></label></div>
       <div class="broker-hint"><strong>Broker demo:</strong> <code>ws://broker.hivemq.com:8000/mqtt</code> dùng chung công khai, không gửi dữ liệu riêng tư. Để dùng broker riêng, nhập địa chỉ WebSocket và tài khoản do bạn cấu hình.</div>
-      <div class="topic-hint"><strong>Topic:</strong> <code id="topic-preview">nhom7httm/esp32-01/#</code><br><strong>ESP32 gửi:</strong> <code>/status</code>, <code>/sensors</code>, <code>/bins</code>, <code>/event</code><br><strong>HMI gửi lệnh:</strong> <code>/command</code></div>
+      <div class="topic-hint"><strong>Topic:</strong> <code id="topic-preview">nhom7httm/esp32-01/#</code><br><strong>ESP32 gửi:</strong> <code>/status</code>, <code>/sensors</code>, <code>/bins</code>, <code>/event</code><br><strong>HMI gửi lệnh:</strong> <code>/command</code> (chọn camera: <code>CAMERA:0</code> / <code>CAMERA:1</code>)</div>
       <div class="dialog-actions"><button type="button" class="button secondary" id="disconnect-btn">Ngắt kết nối</button><button type="submit" class="button primary" id="connect-btn">Kết nối MQTT</button></div>
       <p class="form-message" id="form-message" role="status"></p>
     </form>

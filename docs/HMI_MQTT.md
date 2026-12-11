@@ -40,6 +40,22 @@ Các lệnh có QoS 1, không retained, và kèm `request_id`:
 
 ESP32 nên phản hồi ở `<topic-gốc>/ack`, ví dụ `{"request_id":"...","ok":true,"message":"Đã chuyển chế độ"}`, rồi gửi trạng thái mới ở `/status`. Nút thử servo chỉ mở khi HMI đã nhận trạng thái `manual`. Nút băng chuyền đang khóa vì GPIO relay được khai báo là GPIO34.
 
+## Chọn camera và nhận diện liên tục
+
+Camera Python và ESP32 dùng chung broker HiveMQ (`broker.hivemq.com:1883` cho ESP32/Python, WebSocket `ws://broker.hivemq.com:8000/mqtt` cho HMI) và topic gốc `nhom7httm/esp32-01`.
+
+| Topic | Hướng | Nội dung |
+| --- | --- | --- |
+| `/command` | HMI → ESP32/Python | `CAMERA:0` hoặc `CAMERA:1` |
+| `/trigger` | ESP32 → Python | Không còn cần cho nhận diện camera liên tục; Python bỏ qua topic này |
+| `/result` | Python → ESP32/HMI | `giay`, `lon`, `nhua` hoặc `khac` |
+| `/camera` | Python → HMI | JSON trạng thái camera đang mở và chế độ nhận diện |
+| `/status`, `/bins` | ESP32 → HMI | Trạng thái tiệm cận/camera và số lượng trong ngăn |
+
+Khởi chạy `python webcam_detect.py --device 0 --conf 0.5` (cài thêm `paho-mqtt`). Box ROI mặc định được vẽ sẵn; có thể kéo box để di chuyển, sau đó bấm nút **LUU BOX** trong cửa sổ camera để lưu vào `phan-loai-rac\roi_config.json`. Cấu hình đã lưu sẽ được nạp lại lần chạy sau và tự co giãn theo kích thước frame. Model chỉ phân loại phần bên trong box và chỉ giữ detection có confidence cao nhất. Detection thấp hơn ngưỡng sẽ gửi `khac`; frame không có vật thể sẽ không gửi kết quả. MQTT gửi kết quả tối đa 2 lần/giây. Chương trình phát video MJPEG tại `http://127.0.0.1:8766/stream` để HMI hiển thị ROI và kết quả; chọn camera trên HMI vẫn chuyển được camera đang mở. Python không cần cảm biến tiệm cận để chạy model. Riêng `firmware/ck.ino` hiện vẫn cần tiệm cận để dừng băng tải và bắt đầu chu trình điều khiển servo; việc camera nhận diện liên tục không tự thay đổi logic cơ cấu này.
+
+Mặc định luồng video chỉ nghe trên máy chạy webcam. Nếu HMI mở từ máy khác, dùng `--stream-host 0.0.0.0` và truy cập HMI qua IP máy chạy webcam. Luồng MJPEG không có xác thực; chỉ mở trên mạng LAN tin cậy, không chuyển tiếp cổng này ra Internet.
+
 ## Sơ đồ chân đã nhập
 
 | Tín hiệu | GPIO ESP32 |

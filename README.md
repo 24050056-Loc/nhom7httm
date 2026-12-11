@@ -55,7 +55,7 @@ Kiem tra TypeScript bang `npm run typecheck` trong thu muc `mobile app/`. Backen
 
 ## HMI MQTT cho ESP32
 
-Trang chu `http://localhost:8000/` la HMI theo doi 4 ngan, 9 cam bien, opto va che do van hanh. Mo nut cai dat de cau hinh broker MQTT over WebSocket. ESP32 va HMI can dung cung broker va topic goc; xem payload trong [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
+Trang chu `http://localhost:8000/` la HMI theo doi 4 ngan, 9 cam bien, opto va che do van hanh; co nut chon camera 0/1. Mo nut cai dat de cau hinh broker MQTT over WebSocket. ESP32, HMI va chuong trinh webcam can dung cung broker va topic goc; xem payload trong [docs/HMI_MQTT.md](docs/HMI_MQTT.md).
 
 Sketch mau nam tai `firmware/esp32_mqtt_hmi.ino` (can PubSubClient, ArduinoJson 6.x va ESP32Servo). Dien Wi-Fi/broker, kiem tra muc logic cam bien va chinh goc servo theo co cau truoc khi nap. GPIO34 tren ESP32 thuong chi la ngo vao; dieu khien bang chuyen dang bi khoa cho den khi relay duoc doi sang GPIO xuat phu hop.
 
@@ -111,10 +111,10 @@ Script tao dataset tai `yolo_all_classes_dataset`, giu class ID `0=can`, `1=cap`
 
 ```powershell
 python webcam_detect.py --device 0
-python webcam_detect.py --weights runs\detect\train-all-classes\weights\best.pt --device 0 --conf 0.25
+python webcam_detect.py --weights runs\detect\train-all-classes\weights\best.pt --device 0 --conf 0.5
 ```
 
-Dung `--camera 1` de chon camera khac, `--device cpu` de chay CPU. Khi cua so camera dang duoc chon, nhan `u`: neu model rac nhan ra `can`, `cap` hoac `paper`, ket qua do duoc hien thi; neu khong, model YOLO tong quat `yolov8n.pt` se thu tim box va gan nhan `Rac tong hop`. Model tong quat duoc tai khi can lan dau (may can co Internet); co the doi model bang `--fallback-weights` va nguong bang `--fallback-conf`. Ket qua chi hien thi tren camera va terminal, khong gui len backend. Neu ca hai model khong tim thay vat the, can bo sung du lieu va huan luyen model cho vat the do. Nhan `q` de thoat.
+Cai them MQTT cho Python bang `pip install paho-mqtt`. Chay `python webcam_detect.py --device 0 --conf 0.5`; model phan loai lien tuc tren tung frame, khong can ESP32 gui trigger tu cam bien tiem can. Box ROI co san tren khung hinh; keo box de di chuyen, sau do bam nut **LUU BOX** tren cua so camera. Box duoc luu tai `phan-loai-rac\roi_config.json` va nap lai khi khoi dong; model chi phan loai vat nam trong box va chi lay detection co confidence cao nhat. Dieu chinh huong/goc camera de vung can quet nam trong box; box hien tren preview camera va HMI, va tu can theo kich thuoc khung hinh/camera. Vat co confidence duoi 0.5 duoc hien va gui la `khac`, tuong ung loai rac tong hop; frame khong co vat the se khong gui ket qua. Ket qua MQTT duoc gioi han toi da 2 ban tin/giay de tranh gui lap qua nhieu. Hinh truc tiep duoc phat tai `http://127.0.0.1:8766/stream` va hien trong HMI tren cung may. Nhan `q` de thoat; HMI co the chuyen camera 0/1 trong luc chuong trinh dang chay. Dung `--camera 1` de chon camera luc khoi dong, `--device cpu` de chay CPU, hoac `--broker`, `--port`, `--topic-root` neu broker/topic khac mac dinh. ESP32, HMI va script phai dung cung broker va topic goc neu can gui ket qua den ESP32/HMI. Neu mo HMI tu may khac, chay them `--stream-host 0.0.0.0`; luong video khong co xac thuc, chi mo cong nay tren mang LAN tin cay va truy cap bang IP may chay script.
 
 ### Kiem tra
 
