@@ -9,18 +9,18 @@
     bin4: { label: 'Cảm biến rổ khác', pin: 23 }
   };
   const BIN_DEFS = [
-    { key: 'plastic', label: 'Nhựa', sub: 'Bao bì · chai · hộp', icon: '♧', color: '#65d9a0', aliases: ['plastic', 'nhua', 'nhựa'] },
-    { key: 'can', label: 'Lon', sub: 'Kim loại · lon nhôm', icon: '▣', color: '#f2bd60', aliases: ['can', 'metal', 'lon', 'kim_loai'] },
-    { key: 'paper', label: 'Giấy', sub: 'Giấy · bìa · hộp giấy', icon: '▤', color: '#78b9ff', aliases: ['paper', 'giay', 'giấy'] },
-    { key: 'mixed', label: 'Hỗn hợp', sub: 'Chưa nhận diện rõ', icon: '◈', color: '#bd9bfa', aliases: ['mixed', 'other', 'hon_hop', 'hỗn hợp'] }
+    { key: 'plastic', label: 'Nhựa', sub: 'Bao bì · chai · hộp', icon: '♧', color: '#10b981', aliases: ['plastic', 'nhua', 'nhựa'] },
+    { key: 'can', label: 'Lon', sub: 'Kim loại · lon nhôm', icon: '▣', color: '#d97706', aliases: ['can', 'metal', 'lon', 'kim_loai'] },
+    { key: 'paper', label: 'Giấy', sub: 'Giấy · bìa · hộp giấy', icon: '▤', color: '#0284c7', aliases: ['paper', 'giay', 'giấy'] },
+    { key: 'mixed', label: 'Hỗn hợp', sub: 'Chưa nhận diện rõ', icon: '◈', color: '#9333ea', aliases: ['mixed', 'other', 'hon_hop', 'hỗn hợp'] }
   ];
   const WASTE_NAMES = { plastic: 'Nhựa', nhua: 'Nhựa', lon: 'Lon', can: 'Lon', metal: 'Lon', paper: 'Giấy', giay: 'Giấy', mixed: 'Hỗn hợp', hon_hop: 'Hỗn hợp', other: 'Hỗn hợp', khac: 'Hỗn hợp' };
   const STATUS_NAMES = { normal: 'Bình thường', binh_thuong: 'Bình thường', ok: 'Bình thường', sap_day: 'Sắp đầy', warning: 'Sắp đầy', nearly_full: 'Sắp đầy', full: 'Đầy', day: 'Đầy', error: 'Lỗi', loi: 'Lỗi' };
   const SIM_TYPES = {
-    paper:   { key: 'paper',   label: 'Giấy',    icon: '▤', color: '#78b9ff', servo: 1, targetX: 25 },
-    can:     { key: 'can',     label: 'Lon',     icon: '▣', color: '#f2bd60', servo: 2, targetX: 50 },
-    plastic: { key: 'plastic', label: 'Nhựa',    icon: '♧', color: '#65d9a0', servo: 3, targetX: 75 },
-    mixed:   { key: 'mixed',   label: 'Hỗn hợp', icon: '◈', color: '#bd9bfa', servo: 0, targetX: 92 }
+    paper:   { key: 'paper',   label: 'Giấy',    icon: '▤', color: '#0284c7', servo: 1, targetX: 25 },
+    can:     { key: 'can',     label: 'Lon',     icon: '▣', color: '#d97706', servo: 2, targetX: 50 },
+    plastic: { key: 'plastic', label: 'Nhựa',    icon: '♧', color: '#10b981', servo: 3, targetX: 75 },
+    mixed:   { key: 'mixed',   label: 'Hỗn hợp', icon: '◈', color: '#9333ea', servo: 0, targetX: 92 }
   };
   const DEFAULT_URL = 'wss://broker.emqx.io:8084/mqtt';
   const $ = (id) => document.getElementById(id);
@@ -63,7 +63,7 @@
       const percent = rawPercent === null ? null : Math.max(0, Math.min(100, Number(rawPercent)));
       const status = state.binFull[def.key] ? 'Đầy' : received || data.status || data.trang_thai ? statusName(data.status ?? data.trang_thai, percent ?? 0) : 'Chưa nhận';
       const statusClass = /đầy|lỗi/i.test(status) ? 'full' : /sắp/i.test(status) ? 'warn' : '';
-      return `<article class="bin-card" style="--bin-color:${def.color}">
+      return `<article class="bin-card magic-card" style="--bin-color:${def.color}">
         <div class="bin-head"><div class="bin-name"><span class="bin-symbol">${def.icon}</span><span><strong>${def.label}</strong><small>${def.sub}</small></span></div><span class="bin-state ${statusClass}">${esc(status)}</span></div>
         <div class="bin-count"><strong>${received && Number.isFinite(count) ? count : '—'}</strong><span>${received ? `/ ${capacity} vật thể` : 'Chờ dữ liệu ESP32'}</span><span class="bin-percent">${percent === null ? '—' : `${percent.toFixed(0)}%`}</span></div>
         <div class="progress"><i style="width:${percent ?? 0}%"></i></div><div class="bin-foot"><span>Mức đầy</span><span>${data.updatedAt ? `Cập nhật ${stamp(data.updatedAt)}` : 'Chờ dữ liệu ESP32'}</span></div>
@@ -462,6 +462,16 @@
     requestAnimationFrame(tick);
   }
 
+  function initMagicCards() {
+    document.addEventListener('mousemove', (event) => {
+      const card = event.target.closest('.magic-card');
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${event.clientX - rect.left}px`);
+      card.style.setProperty('--my', `${event.clientY - rect.top}px`);
+    });
+  }
+
   function init() {
     $('clock').textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false });
     setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false }); renderConnection(); }, 1000);
@@ -469,7 +479,7 @@
     $('mode-manual').addEventListener('click', () => sendCommand('STOP'));
     $('conveyor-toggle').addEventListener('click', () => sendCommand(state.conveyor ? 'STOP' : 'START'));
     $('clear-events').addEventListener('click', () => { state.events = []; $('event-list').innerHTML = '<tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr>'; });
-    renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderConnection(); initDialog(); initSimulation();
+    renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderConnection(); initDialog(); initSimulation(); initMagicCards();
   }
   init();
 })();

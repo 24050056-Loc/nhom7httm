@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0a1714">
+  <meta name="theme-color" content="#fafafa">
   <title>EcoSort | HMI phân loại rác</title>
   <link rel="stylesheet" href="/static/hmi.css">
 </head>
 <body>
+  <div class="magic-dot-bg" aria-hidden="true"></div>
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="/" aria-label="EcoSort trang chủ">
@@ -45,7 +46,8 @@
             <h1>Trung tâm vận hành</h1>
             <p>Theo dõi trạng thái thùng, cảm biến và cơ cấu phân loại theo thời gian thực.</p>
           </div>
-          <div class="device-card">
+          <div class="device-card magic-card">
+            <div class="border-beam" aria-hidden="true"></div>
             <div class="device-icon">⌘</div>
             <div><small>THIẾT BỊ ESP32</small><strong id="device-name">esp32-01</strong></div>
             <span class="device-status" id="device-status"><i></i><span>Chưa có dữ liệu</span></span>
@@ -53,10 +55,10 @@
         </section>
 
         <section class="metric-grid" aria-label="Tổng quan thiết bị">
-          <article class="metric-card"><div class="metric-top"><span>BĂNG CHUYỀN</span><span class="metric-icon mint">⏵</span></div><div class="metric-value" id="mode-value">—</div><div class="metric-foot"><span class="subtle-dot"></span><span id="mode-subtitle">Chờ ESP32 gửi trạng thái</span></div></article>
-          <article class="metric-card"><div class="metric-top"><span>RÁC VỪA NHẬN DIỆN</span><span class="metric-icon violet">✳</span></div><div class="metric-value" id="waste-value">Chưa có</div><div class="metric-foot"><span id="waste-confidence">Chờ kết quả từ máy tính</span></div></article>
-          <article class="metric-card"><div class="metric-top"><span>TỔNG VẬT THỂ</span><span class="metric-icon amber">▤</span></div><div class="metric-value" id="total-count">0</div><div class="metric-foot"><span>Đếm theo dữ liệu ESP32 gửi lên</span></div></article>
-          <article class="metric-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 5</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>BĂNG CHUYỀN</span><span class="metric-icon mint">⏵</span></div><div class="metric-value" id="mode-value">—</div><div class="metric-foot"><span class="subtle-dot"></span><span id="mode-subtitle">Chờ ESP32 gửi trạng thái</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>RÁC VỪA NHẬN DIỆN</span><span class="metric-icon violet">✳</span></div><div class="metric-value" id="waste-value">Chưa có</div><div class="metric-foot"><span id="waste-confidence">Chờ kết quả từ máy tính</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>TỔNG VẬT THỂ</span><span class="metric-icon amber">▤</span></div><div class="metric-value" id="total-count">0</div><div class="metric-foot"><span>Đếm theo dữ liệu ESP32 gửi lên</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 5</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
         </section>
 
         <section class="section-block sim-section" id="simulation">
@@ -70,7 +72,8 @@
             </div>
           </div>
 
-          <div class="sim-panel">
+          <div class="sim-panel magic-card">
+            <div class="border-beam" aria-hidden="true"></div>
             <div class="sim-stage" id="sim-stage">
               <!-- Camera AI đặt ngay tại vị trí Servo đầu tiên (Tiệm cận 1) -->
               <div class="sim-camera" id="sim-camera">
@@ -169,13 +172,13 @@
         </section>
 
         <div class="content-grid">
-          <section class="panel sensors-panel" id="sensors">
+          <section class="panel sensors-panel magic-card" id="sensors">
             <div class="panel-heading"><div><div class="eyebrow">INPUT MONITOR</div><h2>Cảm biến & GPIO</h2></div><span class="count-chip">5 đầu vào</span></div>
             <div class="sensor-grid" id="sensor-grid"></div>
             <div class="sensor-legend"><span><i class="legend-on"></i> Đang kích hoạt</span><span><i class="legend-off"></i> Bình thường</span><span><i class="legend-unknown"></i> Chưa có dữ liệu</span></div>
           </section>
 
-          <section class="panel controls-panel" id="controls">
+          <section class="panel controls-panel magic-card" id="controls">
             <div class="panel-heading"><div><div class="eyebrow">ACTUATOR CONTROL</div><h2>Điều khiển cơ cấu</h2></div><span class="control-lock" id="control-lock">🔒 Chưa kết nối</span></div>
             <div class="mode-row"><div><strong>Băng chuyền</strong><small>Gửi START hoặc STOP tới ESP32</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>▶ Chạy</button><button id="mode-manual" disabled>■ Dừng</button></div></div>
             <div class="actuator-status"><div class="actuator-symbol">↗</div><div><strong>Băng chuyền</strong><small id="conveyor-status">Chưa rõ trạng thái</small></div><button class="toggle-button" id="conveyor-toggle" disabled aria-label="Điều khiển băng chuyền"><span></span></button></div>
@@ -185,7 +188,7 @@
           </section>
         </div>
 
-        <section class="panel events-panel">
+        <section class="panel events-panel magic-card">
           <div class="panel-heading"><div><div class="eyebrow">EVENT STREAM</div><h2>Sự kiện gần đây</h2></div><button class="text-button" id="clear-events">Xóa lịch sử trên màn hình</button></div>
           <div class="events-table-wrap"><table class="events-table"><thead><tr><th>THỜI GIAN</th><th>SỰ KIỆN</th><th>CHI TIẾT</th><th>NGUỒN</th></tr></thead><tbody id="event-list"><tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr></tbody></table></div>
         </section>
