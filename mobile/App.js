@@ -20,7 +20,7 @@ const C = {
   text: '#EEF5EF', muted: '#8A9A8D', dim: '#5F7164', lime: '#BCF56B',
   green: '#70D89A', amber: '#F2C16B', red: '#F17B72', blue: '#80B8FF', violet: '#C1A0FF',
 };
-const TOPIC_DEFAULT = 'nhom7httm/esp32-01';
+const TOPIC_DEFAULT = 'phanloairac';
 const SAMPLE_BINS = [
   { key: 'plastic', title: 'Nhựa', icon: '♧', count: 17, capacity: 40, color: C.green, state: 'Bình thường' },
   { key: 'can', title: 'Lon', icon: '▣', count: 22, capacity: 40, color: C.amber, state: 'Bình thường' },
@@ -35,9 +35,10 @@ const WASTE = [
 ];
 
 const normalizeBin = (name, item) => {
-  const aliases = { plastic: 'plastic', nhua: 'plastic', 'nhựa': 'plastic', can: 'can', lon: 'can', metal: 'can', paper: 'paper', giay: 'paper', 'giấy': 'paper', mixed: 'mixed', hon_hop: 'mixed', other: 'mixed' };
+  const aliases = { plastic: 'plastic', nhua: 'plastic', 'nhựa': 'plastic', can: 'can', lon: 'can', metal: 'can', paper: 'paper', giay: 'paper', 'giấy': 'paper', ro1_giay: 'paper', ro2_lon: 'can', ro3_nhua: 'plastic', ro4_khac: 'mixed', mixed: 'mixed', hon_hop: 'mixed', other: 'mixed', khac: 'mixed' };
   const key = aliases[String(name).toLowerCase()];
-  if (!key || !item || typeof item !== 'object') return null;
+  if (!key || item === undefined || item === null) return null;
+  if (typeof item !== 'object') item = { count: item, capacity: 50 };
   const count = Number(item.count ?? item.so_luong);
   const capacity = Number(item.capacity ?? item.suc_chua ?? 40);
   const percent = Number(item.percent ?? item.phan_tram_day ?? (Number.isFinite(count) ? count / Math.max(1, capacity) * 100 : 0));
@@ -81,7 +82,7 @@ function BinCard({ bin, demo }) {
 export default function App() {
   const [tab, setTab] = useState('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [brokerUrl, setBrokerUrl] = useState('ws://broker.hivemq.com:8000/mqtt');
+  const [brokerUrl, setBrokerUrl] = useState('wss://broker.emqx.io:8084/mqtt');
   const [topicRoot, setTopicRoot] = useState(TOPIC_DEFAULT);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -89,6 +90,7 @@ export default function App() {
   const [mqttMessage, setMqttMessage] = useState('Chưa kết nối thiết bị');
   const [client, setClient] = useState(null);
   const [telemetry, setTelemetry] = useState(null);
+  const [alertStatus, setAlertStatus] = useState(null);
   const [lastEvent, setLastEvent] = useState(null);
   const [search, setSearch] = useState('');
 
@@ -104,8 +106,12 @@ export default function App() {
       const bin = normalizeBin(name, value);
       if (bin) realBins[bin.key] = bin;
     });
-    return SAMPLE_BINS.map((sample) => realBins[sample.key] ? { ...sample, ...realBins[sample.key] } : { ...sample, count: 0, percent: 0, state: 'Chưa nhận' });
-  }, [demo, telemetry]);
+    const fullFlag = { paper: 'ro1_full', can: 'ro2_full', plastic: 'ro3_full', mixed: 'ro4_full' };
+    return SAMPLE_BINS.map((sample) => {
+      const bin = realBins[sample.key] ? { ...sample, ...realBins[sample.key] } : { ...sample, count: 0, percent: 0, state: 'Chưa nhận' };
+      return alertStatus?.[fullFlag[sample.key]] ? { ...bin, state: 'Đầy', percent: 100 } : bin;
+    });
+  }, [demo, telemetry, alertStatus]);
 
   const alerts = useMemo(() => {
     const live = bins.filter((bin) => /đầy|sắp|lỗi/i.test(bin.state));
@@ -129,9 +135,22 @@ export default function App() {
         username: username.trim(), password, topicRoot: topicRoot.trim(),
         onStatus: (status, message) => { setMqttState(status); setMqttMessage(message); },
         onMessage: (topic, raw) => {
+          if (topic.endsWith('/result')) { setLastEvent({ type: raw.trim() }); return; }
+          if (topic.endsWith('/trigger')) { setMqttMessage(`ESP32 yêu cầu camera: ${raw.trim()}`); return; }
           try {
             const data = JSON.parse(raw);
-            if (topic.endsWith('/status') || topic.endsWith('/telemetry')) {
+            if (topic.endsWith('/data')) {
+              const bins = {
+                ro1_giay: { count: Number(data.ro1_giay ?? 0), capacity: 50 },
+                ro2_lon: { count: Number(data.ro2_lon ?? 0), capacity: 50 },
+                ro3_nhua: { count: Number(data.ro3_nhua ?? 0), capacity: 50 },
+                ro4_khac: { count: Number(data.ro4_khac ?? 0), capacity: 50 },
+              };
+              setTelemetry({ ...data, bins });
+              if (data.last_item) setLastEvent({ type: data.last_item });
+            } else if (topic.endsWith('/alert')) {
+              setAlertStatus(data);
+            } else if (topic.endsWith('/status') || topic.endsWith('/telemetry')) {
               setTelemetry(data);
               if (data.lastWaste || data.detection) setLastEvent(data.lastWaste ?? data.detection);
             } else if (topic.endsWith('/bins')) setTelemetry((old) => ({ ...(old || {}), bins: data.bins ?? data }));
@@ -153,7 +172,8 @@ export default function App() {
       Alert.alert('Chưa kết nối', 'Hãy kết nối MQTT trước khi gửi lệnh.');
       return;
     }
-    client.publish(`${topicRoot.replace(/\/+$/, '')}/command`, { ...command, timestamp: new Date().toISOString() });
+    const payload = command === 'STOP' || command?.command === 'stop' ? 'STOP' : 'START';
+    client.publish(`${topicRoot.replace(/\/+$/, '')}/cmd`, payload);
     Alert.alert('Đã gửi lệnh', command.command === 'set_mode' ? 'Đã gửi yêu cầu đổi chế độ.' : 'Đã gửi lệnh đến ESP32.');
   }
 
@@ -192,7 +212,7 @@ export default function App() {
 
             <View style={styles.summaryRow}>
               <View style={[styles.summaryCard, { marginRight: 7 }]}><View style={styles.summaryIcon}><Text style={{ color: C.lime }}>♻</Text></View><Text style={styles.summaryValue}>{bins.reduce((total, bin) => total + (bin.count || 0), 0)}</Text><Text style={styles.summaryCaption}>VẬT THỂ ĐÃ GHI NHẬN</Text></View>
-              <View style={[styles.summaryCard, { marginLeft: 7 }]}><View style={[styles.summaryIcon, { backgroundColor: '#292218' }]}><Text style={{ color: C.amber }}>⌁</Text></View><Text style={styles.summaryValue}>{telemetry?.mode === 'manual' || telemetry?.che_do === 'chay_tay' ? 'Chạy tay' : 'Tự động'}</Text><Text style={styles.summaryCaption}>CHẾ ĐỘ THIẾT BỊ</Text></View>
+              <View style={[styles.summaryCard, { marginLeft: 7 }]}><View style={[styles.summaryIcon, { backgroundColor: '#292218' }]}><Text style={{ color: C.amber }}>⌁</Text></View><Text style={styles.summaryValue}>{String(telemetry?.conveyor ?? '').toUpperCase() === 'ON' ? 'Đang chạy' : telemetry ? 'Đã dừng' : 'Tự động'}</Text><Text style={styles.summaryCaption}>BĂNG CHUYỀN</Text></View>
             </View>
 
             <SectionTitle eyebrow="HOẠT ĐỘNG MỚI NHẤT" title="Hành trình xanh" right={<Text style={styles.smallLink} onPress={() => setTab('alerts')}>Xem tất cả ›</Text>} />
@@ -239,7 +259,7 @@ export default function App() {
             <View style={styles.modalHead}><View><Label>KẾT NỐI THIẾT BỊ</Label><Text style={styles.modalTitle}>Cấu hình MQTT</Text></View><Pressable onPress={() => setSettingsOpen(false)} style={styles.closeButton}><Text style={{ color: C.muted, fontSize: 20 }}>×</Text></Pressable></View>
             <Text style={styles.modalDesc}>Điện thoại và ESP32 phải truy cập cùng broker.</Text>
             <Text style={styles.inputLabel}>Địa chỉ WebSocket broker</Text><TextInput value={brokerUrl} onChangeText={setBrokerUrl} autoCapitalize="none" autoCorrect={false} placeholder="wss://broker.example.com:8884/mqtt" placeholderTextColor={C.dim} style={styles.input} />
-            <Text style={styles.inputLabel}>Topic gốc</Text><TextInput value={topicRoot} onChangeText={setTopicRoot} autoCapitalize="none" autoCorrect={false} placeholder="nhom7httm/esp32-01" placeholderTextColor={C.dim} style={styles.input} />
+            <Text style={styles.inputLabel}>Topic gốc</Text><TextInput value={topicRoot} onChangeText={setTopicRoot} autoCapitalize="none" autoCorrect={false} placeholder="phanloairac" placeholderTextColor={C.dim} style={styles.input} />
             <View style={styles.credentialsRow}><View style={{ flex: 1 }}><Text style={styles.inputLabel}>Tài khoản</Text><TextInput value={username} onChangeText={setUsername} autoCapitalize="none" placeholder="Không bắt buộc" placeholderTextColor={C.dim} style={styles.input} /></View><View style={{ flex: 1 }}><Text style={styles.inputLabel}>Mật khẩu</Text><TextInput value={password} onChangeText={setPassword} secureTextEntry placeholder="Không bắt buộc" placeholderTextColor={C.dim} style={styles.input} /></View></View>
             <View style={styles.modalHint}><Text style={styles.modalHintText}>Broker demo mặc định là công khai. Không dùng để gửi mật khẩu, dữ liệu cá nhân hoặc thông tin riêng tư.</Text></View>
             <Text style={[styles.connectionMessage, { color: mqttState === 'online' ? C.green : mqttState === 'error' ? C.red : C.muted }]}>{mqttMessage}</Text>

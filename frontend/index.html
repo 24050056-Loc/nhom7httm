@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0a1714">
+  <meta name="theme-color" content="#fafafa">
   <title>EcoSort | HMI phân loại rác</title>
   <link rel="stylesheet" href="/static/hmi.css">
 </head>
 <body>
+  <div class="magic-dot-bg" aria-hidden="true"></div>
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="/" aria-label="EcoSort trang chủ">
@@ -16,6 +17,7 @@
       </a>
       <div class="side-label">ĐIỀU KHIỂN</div>
       <a class="side-link active" href="#overview"><span class="side-icon">◫</span> Tổng quan HMI</a>
+      <a class="side-link" href="#simulation"><span class="side-icon">▶</span> Mô phỏng dây chuyền</a>
       <a class="side-link" href="#sensors"><span class="side-icon">⌁</span> Cảm biến & chân GPIO</a>
       <a class="side-link" href="#controls"><span class="side-icon">⊙</span> Điều khiển cơ cấu</a>
       <div class="side-divider"></div>
@@ -44,7 +46,8 @@
             <h1>Trung tâm vận hành</h1>
             <p>Theo dõi trạng thái thùng, cảm biến và cơ cấu phân loại theo thời gian thực.</p>
           </div>
-          <div class="device-card">
+          <div class="device-card magic-card">
+            <div class="border-beam" aria-hidden="true"></div>
             <div class="device-icon">⌘</div>
             <div><small>THIẾT BỊ ESP32</small><strong id="device-name">esp32-01</strong></div>
             <span class="device-status" id="device-status"><i></i><span>Chưa có dữ liệu</span></span>
@@ -52,29 +55,129 @@
         </section>
 
         <section class="metric-grid" aria-label="Tổng quan thiết bị">
-          <article class="metric-card"><div class="metric-top"><span>CHẾ ĐỘ VẬN HÀNH</span><span class="metric-icon mint">⏵</span></div><div class="metric-value" id="mode-value">—</div><div class="metric-foot"><span class="subtle-dot"></span><span id="mode-subtitle">Chờ ESP32 gửi trạng thái</span></div></article>
-          <article class="metric-card"><div class="metric-top"><span>RÁC VỪA NHẬN DIỆN</span><span class="metric-icon violet">✳</span></div><div class="metric-value" id="waste-value">Chưa có</div><div class="metric-foot"><span id="waste-confidence">Chờ kết quả từ máy tính</span></div></article>
-          <article class="metric-card"><div class="metric-top"><span>TỔNG VẬT THỂ</span><span class="metric-icon amber">▤</span></div><div class="metric-value" id="total-count">0</div><div class="metric-foot"><span>Đếm theo dữ liệu ESP32 gửi lên</span></div></article>
-          <article class="metric-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 9</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>BĂNG CHUYỀN</span><span class="metric-icon mint">⏵</span></div><div class="metric-value" id="mode-value">—</div><div class="metric-foot"><span class="subtle-dot"></span><span id="mode-subtitle">Chờ ESP32 gửi trạng thái</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>RÁC VỪA NHẬN DIỆN</span><span class="metric-icon violet">✳</span></div><div class="metric-value" id="waste-value">Chưa có</div><div class="metric-foot"><span id="waste-confidence">Chờ kết quả từ máy tính</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>TỔNG VẬT THỂ</span><span class="metric-icon amber">▤</span></div><div class="metric-value" id="total-count">0</div><div class="metric-foot"><span>Đếm theo dữ liệu ESP32 gửi lên</span></div></article>
+          <article class="metric-card magic-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 5</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
         </section>
 
-        <section class="panel camera-panel" aria-label="Điều khiển camera nhận diện">
-          <div class="camera-copy">
-            <div class="eyebrow">CAMERA & NHẬN DIỆN</div>
-            <h2>Camera luôn bật · nhận diện liên tục</h2>
-            <p>Mô hình phân loại liên tục trên hình ảnh camera; không cần tín hiệu từ cảm biến tiệm cận để nhận diện.</p>
-            <div class="camera-status"><span class="camera-indicator" id="camera-indicator"></span><span id="camera-status">Chờ kết nối camera</span><span class="camera-divider">·</span><span id="proximity-status">Chờ tín hiệu tiệm cận</span></div>
-          </div>
-          <div class="camera-preview">
-            <img id="camera-feed" alt="Luồng hình ảnh camera trực tiếp">
-            <div class="camera-preview-empty" id="camera-feed-empty">Đang chờ webcam<br><small>Chạy webcam_detect.py để xem hình trực tiếp</small></div>
-          </div>
-          <div class="camera-select">
-            <span>CHỌN CAMERA</span>
-            <div class="segmented" role="group" aria-label="Chọn camera">
-              <button type="button" class="selected" id="camera-0" aria-pressed="true" disabled>Camera 0</button>
-              <button type="button" id="camera-1" aria-pressed="false" disabled>Camera 1</button>
+        <section class="section-block sim-section" id="simulation">
+          <div class="section-heading sim-heading">
+            <div>
+              <div class="eyebrow">LIVE HARDWARE TWIN</div>
+              <h2>Trực quan dây chuyền &amp; phân loại</h2>
             </div>
+            <div class="sim-controls">
+              <span class="sim-badge paused" id="sim-status-badge"><i></i><span id="sim-status-text">Chờ kết nối ESP32</span></span>
+            </div>
+          </div>
+
+          <div class="sim-panel magic-card">
+            <div class="border-beam" aria-hidden="true"></div>
+            <div class="sim-stage" id="sim-stage">
+              <!-- Camera AI đặt ngay tại vị trí Servo đầu tiên (Tiệm cận 1) -->
+              <div class="sim-camera" id="sim-camera">
+                <div class="cam-mount"></div>
+                <div class="cam-body">
+                  <span class="cam-led"></span>
+                  <span class="cam-lens"></span>
+                  <span class="cam-tag">AI CAM</span>
+                </div>
+                <div class="cam-beam"></div>
+                <div class="cam-detect-badge" id="cam-detect-badge">Sẵn sàng quét</div>
+              </div>
+
+              <!-- 3 Servo phân loại đặt dọc theo băng chuyền -->
+              <div class="sim-servo" id="sim-servo-1" style="--sx:25%">
+                <div class="servo-label"><strong>Servo 1</strong><small>GPIO 22 · Giấy</small></div>
+                <div class="servo-hub">
+                  <div class="servo-arm"></div>
+                </div>
+              </div>
+              <div class="sim-servo" id="sim-servo-2" style="--sx:50%">
+                <div class="servo-label"><strong>Servo 2</strong><small>GPIO 21 · Lon</small></div>
+                <div class="servo-hub">
+                  <div class="servo-arm"></div>
+                </div>
+              </div>
+              <div class="sim-servo" id="sim-servo-3" style="--sx:75%">
+                <div class="servo-label"><strong>Servo 3</strong><small>GPIO 4 · Nhựa</small></div>
+                <div class="servo-hub">
+                  <div class="servo-arm"></div>
+                </div>
+              </div>
+
+              <!-- Băng chuyền -->
+              <div class="sim-conveyor" id="sim-conveyor">
+                <div class="conveyor-rail top"></div>
+                <div class="conveyor-belt">
+                  <div class="belt-chevrons"></div>
+                </div>
+                <div class="conveyor-rail bottom"></div>
+                <div class="conveyor-roller left"></div>
+                <div class="conveyor-roller mid-1"></div>
+                <div class="conveyor-roller mid-2"></div>
+                <div class="conveyor-roller right"></div>
+                <div class="sim-prox" id="sim-prox" title="Tiệm cận 1 (GPIO 13) ngay dưới Camera">
+                  <span class="prox-dot"></span>
+                  <small>TC1</small>
+                </div>
+              </div>
+
+              <!-- Lớp rác di chuyển -->
+              <div class="waste-layer" id="waste-layer"></div>
+
+              <!-- 4 Rổ chứa tương ứng -->
+              <div class="sim-bins">
+                <div class="sim-bin" id="sim-bin-paper" style="--bx:25%;--bcolor:#78b9ff">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">▤</span>
+                    <div><strong>Rổ 1 · Giấy</strong><small>Servo 1 gạt</small></div>
+                    <b class="bin-sim-count" id="sim-count-paper">0</b>
+                  </div>
+                </div>
+                <div class="sim-bin" id="sim-bin-can" style="--bx:50%;--bcolor:#f2bd60">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">▣</span>
+                    <div><strong>Rổ 2 · Lon</strong><small>Servo 2 gạt</small></div>
+                    <b class="bin-sim-count" id="sim-count-can">0</b>
+                  </div>
+                </div>
+                <div class="sim-bin" id="sim-bin-plastic" style="--bx:75%;--bcolor:#65d9a0">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">♧</span>
+                    <div><strong>Rổ 3 · Nhựa</strong><small>Servo 3 gạt</small></div>
+                    <b class="bin-sim-count" id="sim-count-plastic">0</b>
+                  </div>
+                </div>
+                <div class="sim-bin" id="sim-bin-mixed" style="--bx:92%;--bcolor:#bd9bfa">
+                  <div class="bin-chute"></div>
+                  <div class="bin-box">
+                    <span class="bin-ico">◈</span>
+                    <div><strong>Rổ 4 · Khác</strong><small>Cuối băng tải</small></div>
+                    <b class="bin-sim-count" id="sim-count-mixed">0</b>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section-block camera-feed-section" aria-label="Luồng camera trực tiếp">
+          <div class="section-heading">
+            <div><div class="eyebrow">LIVE CAMERA</div><h2>Camera nhận diện &amp; vùng ROI</h2></div>
+            <span class="camera-feed-status" id="camera-feed-status">Đang chờ webcam</span>
+          </div>
+          <div class="camera-feed-panel magic-card">
+            <div class="border-beam" aria-hidden="true"></div>
+            <div class="camera-feed-frame">
+              <img id="camera-feed" alt="Luồng camera trực tiếp có hiển thị ROI">
+              <div class="camera-feed-empty" id="camera-feed-empty">Chưa kết nối luồng camera<br><small>Chạy webcam_detect.py trên máy tính</small></div>
+            </div>
+            <p>Di chuyển và lưu box ROI trong cửa sổ webcam trên máy tính; box và vùng đang được nhận diện sẽ hiển thị tại đây.</p>
           </div>
         </section>
 
@@ -84,24 +187,23 @@
         </section>
 
         <div class="content-grid">
-          <section class="panel sensors-panel" id="sensors">
-            <div class="panel-heading"><div><div class="eyebrow">INPUT MONITOR</div><h2>Cảm biến & GPIO</h2></div><span class="count-chip">9 cảm biến</span></div>
+          <section class="panel sensors-panel magic-card" id="sensors">
+            <div class="panel-heading"><div><div class="eyebrow">INPUT MONITOR</div><h2>Cảm biến & GPIO</h2></div><span class="count-chip">5 đầu vào</span></div>
             <div class="sensor-grid" id="sensor-grid"></div>
-            <div class="opto-row"><div class="sensor-bullet">◉</div><div class="sensor-name"><strong>Opto cách ly</strong><small>Đầu vào đếm/tín hiệu</small></div><span class="gpio-chip">GPIO 15</span><span class="signal-state unknown" id="opto-state">Chưa nhận</span></div>
             <div class="sensor-legend"><span><i class="legend-on"></i> Đang kích hoạt</span><span><i class="legend-off"></i> Bình thường</span><span><i class="legend-unknown"></i> Chưa có dữ liệu</span></div>
           </section>
 
-          <section class="panel controls-panel" id="controls">
+          <section class="panel controls-panel magic-card" id="controls">
             <div class="panel-heading"><div><div class="eyebrow">ACTUATOR CONTROL</div><h2>Điều khiển cơ cấu</h2></div><span class="control-lock" id="control-lock">🔒 Chưa kết nối</span></div>
-            <div class="mode-row"><div><strong>Chế độ làm việc</strong><small>Chạy tay cho phép thử từng servo</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>Tự động</button><button id="mode-manual" disabled>Chạy tay</button></div></div>
+            <div class="mode-row"><div><strong>Băng chuyền</strong><small>Gửi START hoặc STOP tới ESP32</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>▶ Chạy</button><button id="mode-manual" disabled>■ Dừng</button></div></div>
             <div class="actuator-status"><div class="actuator-symbol">↗</div><div><strong>Băng chuyền</strong><small id="conveyor-status">Chưa rõ trạng thái</small></div><button class="toggle-button" id="conveyor-toggle" disabled aria-label="Điều khiển băng chuyền"><span></span></button></div>
-            <div class="servo-heading"><strong>Thử servo</strong><small>Chỉ hoạt động ở chế độ chạy tay</small></div>
+            <div class="servo-heading"><strong>Servo phân loại</strong><small>ESP32 tự kích hoạt theo kết quả camera</small></div>
             <div class="servo-list" id="servo-list"></div>
-            <div class="relay-warning"><span>!</span><div><strong>Relay đang khai báo ở GPIO 34</strong><p>GPIO34 trên ESP32 thường chỉ nhận tín hiệu vào, không xuất điều khiển. Đã khóa nút băng chuyền để tránh báo chạy khi relay không thể đóng.</p></div></div>
+            <div class="relay-warning"><span>!</span><div><strong>Hai relay điều khiển cầu H</strong><p>Firmware hiện gửi START/STOP qua MQTT. Đảm bảo đấu đúng relay 1 ở GPIO25 và relay 2 ở GPIO26 như trong sketch.</p></div></div>
           </section>
         </div>
 
-        <section class="panel events-panel">
+        <section class="panel events-panel magic-card">
           <div class="panel-heading"><div><div class="eyebrow">EVENT STREAM</div><h2>Sự kiện gần đây</h2></div><button class="text-button" id="clear-events">Xóa lịch sử trên màn hình</button></div>
           <div class="events-table-wrap"><table class="events-table"><thead><tr><th>THỜI GIAN</th><th>SỰ KIỆN</th><th>CHI TIẾT</th><th>NGUỒN</th></tr></thead><tbody id="event-list"><tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr></tbody></table></div>
         </section>
@@ -115,10 +217,10 @@
     <div class="dialog-head"><div><div class="eyebrow">MESSAGE BROKER</div><h2>Cấu hình MQTT</h2><p>ESP32 và màn hình HMI phải cùng kết nối một broker.</p></div><button class="icon-button" type="button" id="settings-close" aria-label="Đóng">×</button></div>
     <form id="mqtt-form" class="mqtt-form">
       <label>Địa chỉ WebSocket broker<input id="broker-url" type="url" placeholder="wss://broker.example.com:8884/mqtt" required></label>
-      <div class="form-two"><label>Topic gốc<input id="topic-root" value="nhom7httm/esp32-01" required></label><label>Client ID<input id="client-id" required></label></div>
+      <div class="form-two"><label>Topic gốc<input id="topic-root" value="phanloairac" required></label><label>Client ID<input id="client-id" required></label></div>
       <div class="form-two"><label>Tài khoản <span class="optional">(nếu có)</span><input id="mqtt-user" autocomplete="username"></label><label>Mật khẩu <span class="optional">(nếu có)</span><input id="mqtt-pass" type="password" autocomplete="current-password"></label></div>
-      <div class="broker-hint"><strong>Broker demo:</strong> <code>ws://broker.hivemq.com:8000/mqtt</code> dùng chung công khai, không gửi dữ liệu riêng tư. Để dùng broker riêng, nhập địa chỉ WebSocket và tài khoản do bạn cấu hình.</div>
-      <div class="topic-hint"><strong>Topic:</strong> <code id="topic-preview">nhom7httm/esp32-01/#</code><br><strong>ESP32 gửi:</strong> <code>/status</code>, <code>/sensors</code>, <code>/bins</code>, <code>/event</code><br><strong>HMI gửi lệnh:</strong> <code>/command</code> (chọn camera: <code>CAMERA:0</code> / <code>CAMERA:1</code>)</div>
+      <div class="broker-hint"><strong>Broker mẫu của firmware:</strong> <code>wss://broker.emqx.io:8084/mqtt</code> dùng chung công khai, không gửi dữ liệu riêng tư. Để dùng broker riêng, nhập địa chỉ WebSocket và tài khoản do bạn cấu hình.</div>
+      <div class="topic-hint"><strong>Topic:</strong> <code id="topic-preview">phanloairac/#</code><br><strong>ESP32 gửi:</strong> <code>/trigger</code>, <code>/data</code>, <code>/alert</code>, <code>/result</code><br><strong>HMI gửi:</strong> <code>/cmd</code> với <code>START</code>, <code>STOP</code> hoặc <code>RESET</code></div>
       <div class="dialog-actions"><button type="button" class="button secondary" id="disconnect-btn">Ngắt kết nối</button><button type="submit" class="button primary" id="connect-btn">Kết nối MQTT</button></div>
       <p class="form-message" id="form-message" role="status"></p>
     </form>

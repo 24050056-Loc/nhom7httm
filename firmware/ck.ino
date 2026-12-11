@@ -7,17 +7,16 @@ const char* WIFI_SSID     = "TEN_WIFI_2.4GHZ_CUA_BAN";
 const char* WIFI_PASSWORD = "MAT_KHAU_WIFI";
 
 // ==================== 2. CẤU HÌNH MQTT ====================
-const char* MQTT_BROKER   = "broker.hivemq.com";
+const char* MQTT_BROKER   = "broker.emqx.io";
 const int   MQTT_PORT     = 1883;
 const char* MQTT_USER     = "";
 const char* MQTT_PASS     = "";
 
-const char* TOPIC_TRIGGER = "nhom7httm/esp32-01/trigger"; // ESP32 -> Python: DETECT:<camera>
-const char* TOPIC_RESULT  = "nhom7httm/esp32-01/result";  // Python -> ESP32: giay / lon / nhua / khac
-const char* TOPIC_DATA    = "nhom7httm/esp32-01/bins";    // ESP32 -> HMI: số lượng trong các ngăn
-const char* TOPIC_ALERT   = "nhom7httm/esp32-01/alert";   // ESP32 -> HMI: cảnh báo đầy
-const char* TOPIC_CMD     = "nhom7httm/esp32-01/command"; // HMI -> ESP32/Python: CAMERA:n, START, STOP, RESET
-const char* TOPIC_STATUS  = "nhom7httm/esp32-01/status";
+const char* TOPIC_TRIGGER = "phanloairac/trigger"; // ESP32 -> Python: "DETECT"
+const char* TOPIC_RESULT  = "phanloairac/result";  // Python -> ESP32: giay / lon / nhua / khac
+const char* TOPIC_DATA    = "phanloairac/data";    // ESP32 -> Web/PC: đếm rác + trạng thái
+const char* TOPIC_ALERT   = "phanloairac/alert";   // ESP32 -> Web/PC: cảnh báo đầy (> 10s)
+const char* TOPIC_CMD     = "phanloairac/cmd";     // Web/PC -> ESP32: START / STOP / RESET
 
 // ==================== 3. SƠ ĐỒ CHÂN GPIO (ĐÃ BỎ TIỆM CẬN 2 & 3) ====================
 const int PIN_PROX_1    = 13;               // Tiệm cận 1 (đặt dưới Camera)
@@ -83,13 +82,10 @@ unsigned long binBlockStart[4]    = {0, 0, 0, 0};
 bool conveyorRunning = true;
 bool remoteStop      = false;
 bool wifiConnected   = false;
-int selectedCamera   = 0;
-bool proximityDetected = false;
 unsigned long lastMqttReconnectAttempt = 0;
 
 void publishData();
 void publishAlert();
-void publishStatus();
 
 // ==================== XỬ LÝ WI-FI ====================
 void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
@@ -139,7 +135,6 @@ void updateConveyorState() {
     if (shouldRun) conveyorResumedAt = millis();
     Serial.printf("[BANG TAI] %s\n", shouldRun ? "CHAY" : "DUNG");
     publishData();
-    publishStatus();
   }
 }
 
@@ -173,34 +168,26 @@ void applyCameraResult(String label, unsigned long now) {
   sysState       = SYS_SERVO_SETTLE;
   stateStartTime = now;
   publishData();
-  publishStatus();
 }
 
 // ==================== GIAO THỨC MQTT ====================
 void publishData() {
   if (!mqttClient.connected()) return;
-  char payload[300];
+  const char* stateName = (sysState == SYS_RUNNING) ? "RUNNING" :
+                          (sysState == SYS_WAIT_CAMERA) ? "WAIT_CAMERA" : "SERVO_SETTLE";
+  char payload[400];
   snprintf(payload, sizeof(payload),
-           "{\"paper\":{\"count\":%lu,\"capacity\":50},"
-           "\"can\":{\"count\":%lu,\"capacity\":50},"
-           "\"plastic\":{\"count\":%lu,\"capacity\":50},"
-           "\"mixed\":{\"count\":%lu,\"capacity\":50}}",
-           binCount[0], binCount[1], binCount[2], binCount[3]);
+           "{\"device\":\"esp32-rac-camera\",\"ro1_giay\":%lu,\"ro2_lon\":%lu,\"ro3_nhua\":%lu,\"ro4_khac\":%lu,\"conveyor\":\"%s\",\"system_state\":\"%s\",\"last_item\":\"%s\",\"prox_1\":%d,\"ro1_sensor\":%d,\"ro2_sensor\":%d,\"ro3_sensor\":%d,\"ro4_sensor\":%d}",
+           binCount[0], binCount[1], binCount[2], binCount[3],
+           conveyorRunning ? "ON" : "OFF",
+           stateName,
+           lastItemLabel.c_str(),
+           digitalRead(PIN_PROX_1) == SENSOR_ACTIVE ? 1 : 0,
+           digitalRead(BIN_PINS[0]) == SENSOR_ACTIVE ? 1 : 0,
+           digitalRead(BIN_PINS[1]) == SENSOR_ACTIVE ? 1 : 0,
+           digitalRead(BIN_PINS[2]) == SENSOR_ACTIVE ? 1 : 0,
+           digitalRead(BIN_PINS[3]) == SENSOR_ACTIVE ? 1 : 0);
   mqttClient.publish(TOPIC_DATA, payload, true);
-}
-
-void publishStatus() {
-  if (!mqttClient.connected()) return;
-  char payload[220];
-  const char* recognition = sysState == SYS_WAIT_CAMERA ? (triggerSent ? "detecting" : "waiting")
-                            : sysState == SYS_SERVO_SETTLE ? "sorting" : "waiting";
-  snprintf(payload, sizeof(payload),
-           "{\"device\":\"esp32-01\",\"online\":true,\"mode\":\"auto\","
-           "\"conveyor\":%s,\"camera\":%d,\"proximity\":%s,\"recognition\":\"%s\","
-           "\"lastWaste\":{\"type\":\"%s\"}}",
-           conveyorRunning ? "true" : "false", selectedCamera,
-           proximityDetected ? "true" : "false", recognition, lastItemLabel.c_str());
-  mqttClient.publish(TOPIC_STATUS, payload, true);
 }
 
 void publishAlert() {
@@ -232,24 +219,19 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
   if (strcmp(topic, TOPIC_CMD) == 0) {
     msg.toUpperCase();
-    if (msg.startsWith("CAMERA:")) {
-      int camera = msg.substring(7).toInt();
-      if (camera == 0 || camera == 1) {
-        selectedCamera = camera;
-        Serial.printf("[CAMERA] Camera %d duoc chon tu HMI.\n", selectedCamera);
-        publishStatus();
-      } else {
-        Serial.println("[CAMERA] Chi ho tro camera 0 hoac 1.");
-      }
-    } else if (msg == "STOP") {
+    if (msg == "STOP") {
       remoteStop = true;
       updateConveyorState();
     } else if (msg == "START") {
       remoteStop = false;
       updateConveyorState();
     } else if (msg == "RESET") {
-      for (int i = 0; i < 4; i++) binCount[i] = 0;
+      for (int i = 0; i < 4; i++) {
+        binCount[i] = 0;
+        binFull[i] = false;
+      }
       publishData();
+      publishAlert();
       Serial.println("[HE THONG] Da reset bo dem 4 ro.");
     }
   }
@@ -274,7 +256,6 @@ void maintainMQTT(unsigned long now) {
         mqttClient.subscribe(TOPIC_CMD);
         publishData();
         publishAlert();
-        publishStatus();
       } else {
         Serial.printf(" That bai (rc=%d), thu lai sau 5s\n", mqttClient.state());
       }
@@ -301,10 +282,6 @@ void processCameraStation(unsigned long now) {
 
   bool proxConfirmed = (proxActiveSince != 0) &&
                        (now - proxActiveSince >= PROX_DEBOUNCE_MS);
-  if (proximityDetected != proxConfirmed) {
-    proximityDetected = proxConfirmed;
-    publishStatus();
-  }
 
   switch (sysState) {
     case SYS_RUNNING:
@@ -315,7 +292,6 @@ void processCameraStation(unsigned long now) {
         triggerSent    = false;
         Serial.println("[TIEM CAN 1] Phat hien vat -> Dung bang tai, cho Camera nhan dien...");
         updateConveyorState();
-        publishStatus();
       }
       break;
 
@@ -324,11 +300,8 @@ void processCameraStation(unsigned long now) {
       if (!triggerSent && (now - stateStartTime >= CAMERA_SETTLE_MS)) {
         triggerSent = true;
         if (mqttClient.connected()) {
-          char trigger[16];
-          snprintf(trigger, sizeof(trigger), "DETECT:%d", selectedCamera);
-          mqttClient.publish(TOPIC_TRIGGER, trigger);
-          Serial.printf("[MQTT TX] Da gui lenh %s cho Camera Python.\n", trigger);
-          publishStatus();
+          mqttClient.publish(TOPIC_TRIGGER, "DETECT");
+          Serial.println("[MQTT TX] Da gui lenh DETECT cho Camera Python.");
         } else {
           Serial.println("[CANH BAO] Chua co MQTT! Ban co the go giay/lon/nhua/khac tren Serial de test.");
         }
@@ -347,7 +320,6 @@ void processCameraStation(unsigned long now) {
         sysState = SYS_RUNNING;
         Serial.println("[HE THONG] Bang tai chay tiep de dua vat vao ro.");
         updateConveyorState();
-        publishStatus();
       }
       break;
   }
@@ -473,4 +445,12 @@ void loop() {
   processBins(now);
   handleSerialTest(now);
   maintainMQTT(now);
+
+  // Refresh retained telemetry so the HMI can show sensor/conveyor state
+  // even when no new item has been sorted recently.
+  static unsigned long lastTelemetryPublish = 0;
+  if (mqttClient.connected() && now - lastTelemetryPublish >= 2000UL) {
+    lastTelemetryPublish = now;
+    publishData();
+  }
 }

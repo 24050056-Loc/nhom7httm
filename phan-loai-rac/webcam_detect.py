@@ -21,7 +21,7 @@ CLASS_TO_WASTE_CODE = {
     "nhua": "nhua",
     "giay": "giay",
 }
-DEFAULT_MQTT_ROOT = "nhom7httm/esp32-01"
+DEFAULT_MQTT_ROOT = "phanloairac"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.5
 MIN_INFERENCE_CONFIDENCE = 0.001
 RESULT_PUBLISH_INTERVAL = 0.5
@@ -348,9 +348,21 @@ def main():
     )
     parser.add_argument("--imgsz", type=int, default=640, help="Kich thuoc anh inference")
     parser.add_argument("--device", default="0", help="GPU, vi du 0; hoac cpu")
-    parser.add_argument("--broker", default="broker.hivemq.com", help="MQTT broker (mac dinh: broker HMI)")
-    parser.add_argument("--port", type=int, default=1883, help="Cong MQTT TCP")
-    parser.add_argument("--topic-root", default=DEFAULT_MQTT_ROOT, help="Topic goc dung chung voi HMI va ESP32")
+    parser.add_argument(
+        "--broker",
+        "--mqtt-broker",
+        dest="broker",
+        default="broker.emqx.io",
+        help="MQTT broker host",
+    )
+    parser.add_argument("--port", "--mqtt-port", dest="port", type=int, default=1883, help="Cong MQTT TCP")
+    parser.add_argument(
+        "--topic-root",
+        "--mqtt-root",
+        dest="topic_root",
+        default=DEFAULT_MQTT_ROOT,
+        help="Topic goc dung chung voi HMI va ESP32",
+    )
     parser.add_argument("--stream-host", default="127.0.0.1", help="Dia chi phat luong video (mac dinh chi may nay)")
     parser.add_argument("--stream-port", type=int, default=8766, help="Cong phat luong video cho HMI")
     args = parser.parse_args()
@@ -401,8 +413,8 @@ def main():
             print(f"MQTT ket noi that bai: ma {result_code}")
             return
         root = args.topic_root.rstrip("/")
-        mqtt_client.subscribe(f"{root}/command", qos=1)
-        print(f"MQTT da ket noi; dang nhan dien lien tuc, chon camera tai {root}/command")
+        mqtt_client.subscribe([(f"{root}/command", 1), (f"{root}/cmd", 1)])
+        print(f"MQTT da ket noi; dang nhan dien lien tuc tai topic goc {root}")
         camera_status(mqtt_client, args.topic_root, selected_camera, True, "detecting")
 
     def on_message(_mqtt_client, _userdata, message):
