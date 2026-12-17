@@ -1,6 +1,7 @@
 """Backend FastAPI cho hệ thống phân loại rác. Chạy: uvicorn main:app --reload"""
 import os
 from contextlib import contextmanager
+from queue import LifoQueue, Empty
 from typing import Optional
 
 import pymysql
@@ -11,17 +12,27 @@ from pydantic import BaseModel
 
 app = FastAPI(title="Phân loại rác - Nhóm 7")
 FRONT = os.path.join(os.path.dirname(__file__), "..", "frontend")
+_db_pool = LifoQueue(maxsize=max(1, int(os.getenv("DB_POOL_SIZE", "5"))))
 
 
 @contextmanager
 def db():
-    c = pymysql.connect(host=os.getenv("DB_HOST", "localhost"), user=os.getenv("DB_USER", "root"),
-                        password=os.getenv("DB_PASS", ""), database=os.getenv("DB_NAME", "phanloairac"),
-                        charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor, autocommit=True)
+    try:
+        c = _db_pool.get_nowait()
+        c.ping(reconnect=True)
+    except Empty:
+        c = pymysql.connect(host=os.getenv("DB_HOST", "localhost"), user=os.getenv("DB_USER", "root"),
+                            password=os.getenv("DB_PASS", ""), database=os.getenv("DB_NAME", "phanloairac"),
+                            charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor,
+                            autocommit=True, connect_timeout=3, read_timeout=5, write_timeout=5)
     try:
         yield c.cursor()
     finally:
-        c.close()
+        try:
+            c.rollback()
+            _db_pool.put_nowait(c)
+        except Exception:
+            c.close()
 
 
 def rows(sql, args=()):

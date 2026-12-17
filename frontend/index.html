@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafafa">
   <title>EcoSort | HMI phân loại rác</title>
-  <link rel="stylesheet" href="/static/hmi.css">
+  <link rel="stylesheet" href="/static/hmi.css?v=servo-controls-4">
 </head>
 <body>
   <div class="magic-dot-bg" aria-hidden="true"></div>
@@ -207,7 +207,8 @@
             <div class="panel-heading"><div><div class="eyebrow">ACTUATOR CONTROL</div><h2>Điều khiển cơ cấu</h2></div><span class="control-lock" id="control-lock">🔒 Chưa kết nối</span></div>
             <div class="mode-row"><div><strong>Băng chuyền</strong><small>Gửi START hoặc STOP tới ESP32</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>▶ Chạy</button><button id="mode-manual" disabled>■ Dừng</button></div></div>
             <div class="actuator-status"><div class="actuator-symbol">↗</div><div><strong>Băng chuyền</strong><small id="conveyor-status">Chưa rõ trạng thái</small></div><button class="toggle-button" id="conveyor-toggle" disabled aria-label="Điều khiển băng chuyền"><span></span></button></div>
-            <div class="servo-heading"><strong>Servo phân loại</strong><small>ESP32 tự kích hoạt theo kết quả camera</small></div>
+            <div class="servo-heading"><strong>Servo phân loại</strong><small>ESP32 tự kích hoạt theo camera; có thể điều khiển thủ công khi đã kết nối MQTT</small></div>
+            <div class="servo-mode-row"><span id="servo-mode-status">Chọn chế độ servo</span><div class="servo-mode-actions"><div class="segmented"><button id="servo-mode-auto" class="selected" type="button">◉ Tự động</button><button id="servo-mode-manual" type="button">✋ Thủ công</button></div></div></div>
             <div class="servo-list" id="servo-list"></div>
             <div class="relay-warning"><span>!</span><div><strong>Hai relay điều khiển cầu H</strong><p>Firmware hiện gửi START/STOP qua MQTT. Đảm bảo đấu đúng relay 1 ở GPIO25 và relay 2 ở GPIO26 như trong sketch.</p></div></div>
           </section>
@@ -237,6 +238,6 @@
   </dialog>
 
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-  <script src="/static/hmi.js"></script>
+  <script src="/static/hmi.js?v=camera-stream-6"></script>
 </body>
 </html>
