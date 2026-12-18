@@ -19,7 +19,8 @@ Mặc định firmware dùng MQTT TCP `broker.emqx.io:1883`; HMI web dùng MQTT 
 
 | Topic | Hướng | Payload / ý nghĩa |
 | --- | --- | --- |
-| `phanloairac/cmd` | HMI hoặc MQTT client → ESP32 | `START`, `STOP`, `RESET` |
+| `phanloairac/cmd` | HMI hoặc MQTT client → ESP32 | `START`, `STOP`, `RESET`, `SERVO:MODE:AUTO`, `SERVO:MODE:MANUAL`, `SERVO:n:OPEN/CLOSE`, `SERVO:HOME:góc`, `SERVO:OPEN:góc` (0–90° cho cả 3 servo), `SERVO:GET` (đọc cấu hình góc) |
+| `phanloairac/ack` | ESP32 → HMI | JSON xác nhận lệnh; góc HOME được lưu trong NVS và giữ sau khi khởi động lại |
 | `phanloairac/trigger` | ESP32 → webcam, HMI | `DETECT` sau khi tiệm cận phát hiện vật |
 | `phanloairac/result` | Webcam → ESP32, HMI, mobile | Nhãn dạng chuỗi: `giay`, `lon`, `nhua`, `khac` |
 | `phanloairac/data` | ESP32 → HMI, mobile | JSON bộ đếm, trạng thái băng tải, trạng thái hệ thống và cảm biến |

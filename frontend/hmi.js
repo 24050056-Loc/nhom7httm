@@ -4,7 +4,7 @@
   const INPUTS = {
     prox: { label: 'Tiệm cận camera', pin: 13 },
     bin1: { label: 'Cảm biến rổ giấy', pin: 32 },
-    bin2: { label: 'Cảm biến rổ lon', pin: 2 },
+    bin2: { label: 'Cảm biến rổ lon', pin: 17 },
     bin3: { label: 'Cảm biến rổ nhựa', pin: 33 },
     bin4: { label: 'Cảm biến rổ khác', pin: 23 }
   };
@@ -28,7 +28,7 @@
     client: null, connected: false, mode: null, conveyor: null,
     sensors: Object.fromEntries(Object.keys(INPUTS).map((n) => [n, null])),
     bins: {}, binFull: { paper: false, can: false, plastic: false, mixed: false }, lastWaste: null, device: 'esp32-rac-camera', lastSeen: 0,
-    reportedOnline: null, events: [], cameraStreamOnline: false,
+    reportedOnline: null, events: [], cameraStreamOnline: false, servoMode: 'auto',
     camera: { index: null, online: null, recognition: null, requested: null, requestTimer: null, error: null },
     sim: { items: [], pausedByCam: false, camTimer: null }
   };
@@ -232,6 +232,7 @@
   }
 
   function renderConnection() {
+    renderServoControls();
     const pill = $('mqtt-pill');
     pill.className = `connection-pill ${state.connected ? 'online' : ''}`;
     $('mqtt-label').textContent = state.connected ? 'MQTT đã kết nối' : 'MQTT chưa kết nối';
@@ -260,6 +261,10 @@
   }
 
   function handlePayload(topic, payload) {
+    // HMI subscribes to root/# and therefore receives its own raw command
+    // publishes on /cmd. Commands are plain text by design, not JSON; ESP32
+    // acknowledgements arrive separately on /ack.
+    if (topic.endsWith('/cmd')) return;
     if (topic.endsWith('/command')) {
       addEvent('Lệnh chọn camera qua MQTT', payload.trim(), 'MQTT');
       return;
@@ -369,13 +374,64 @@
     }
 
     if (topic.endsWith('/ack')) {
+      if (typeof message.command === 'string') {
+        if (message.command === 'SERVO:GET' && Number.isInteger(Number(message.home_angle)) && Number.isInteger(Number(message.open_angle))) {
+          const homeAngle = Number(message.home_angle);
+          const openAngle = Number(message.open_angle);
+          $('servo-home-angle').value = homeAngle;
+          $('servo-open-angle').value = openAngle;
+          localStorage.setItem('ecosort-servo-home', homeAngle);
+          localStorage.setItem('ecosort-servo-open', openAngle);
+          $('servo-angle-status').textContent = `ESP32 đang dùng: đóng ${homeAngle}°, mở ${openAngle}°`;
+        } else if (message.command === 'SERVO:GET' && message.ok === false) {
+          $('servo-angle-status').textContent = 'Firmware ESP32 chưa hỗ trợ đọc góc; hãy nạp sketch mới.';
+        }
+        if (message.command === 'SERVO:MODE:MANUAL' && message.ok !== false) state.servoMode = 'manual';
+        if (message.command === 'SERVO:MODE:AUTO' && message.ok !== false) state.servoMode = 'auto';
+        const homeAngleMatch = message.command.match(/^SERVO:HOME:(\d{1,2})$/);
+        if (homeAngleMatch && message.ok !== false) {
+          $('servo-home-angle').value = homeAngleMatch[1];
+          localStorage.setItem('ecosort-servo-home', homeAngleMatch[1]);
+          $('servo-angle-status').textContent = `ESP32 đã lưu góc đóng ${homeAngleMatch[1]}° cho cả 3 servo.`;
+        }
+        const openAngleMatch = message.command.match(/^SERVO:OPEN:(\d{1,2})$/);
+        if (openAngleMatch && message.ok !== false) {
+          $('servo-open-angle').value = openAngleMatch[1];
+          localStorage.setItem('ecosort-servo-open', openAngleMatch[1]);
+          $('servo-angle-status').textContent = `ESP32 đã lưu góc mở ${openAngleMatch[1]}°; áp dụng ở lần mở tiếp theo.`;
+        }
+        renderServoControls();
+      }
       addEvent(message.ok === false ? 'Lệnh bị từ chối' : 'ESP32 xác nhận', message.message ?? message.command ?? payload.slice(0, 100), state.device, message.timestamp ?? message.ts);
       renderConnection();
     }
   }
 
   function renderServoButtons() {
-    $('servo-list').innerHTML = [1, 2, 3].map((number) => `<div class="servo-button">Servo ${number}<span>GPIO ${[22, 21, 4][number - 1]} · tự động</span></div>`).join('');
+    $('servo-list').innerHTML = [1, 2, 3].map((number) => `<div class="servo-button">Servo ${number}<span>GPIO ${[22, 21, 4][number - 1]} · ${state.servoMode === 'auto' ? 'tự động' : 'thủ công'}</span><div class="servo-actions"><button type="button" data-servo="${number}" data-action="OPEN">Mở</button><button type="button" data-servo="${number}" data-action="CLOSE">Đóng</button></div></div>`).join('');
+    $('servo-list').querySelectorAll('button[data-servo]').forEach((button) => {
+      button.disabled = !state.connected || state.servoMode !== 'manual';
+      button.addEventListener('click', () => sendCommand(`SERVO:${button.dataset.servo}:${button.dataset.action}`));
+    });
+    renderServoControls();
+  }
+
+  function renderServoControls() {
+    const automatic = $('servo-mode-auto');
+    const manual = $('servo-mode-manual');
+    if (!automatic || !manual) return;
+    automatic.disabled = !state.connected;
+    manual.disabled = !state.connected;
+    $('servo-home-save').disabled = !state.connected;
+    $('servo-open-save').disabled = !state.connected;
+    automatic.classList.toggle('selected', state.servoMode === 'auto');
+    manual.classList.toggle('selected', state.servoMode === 'manual');
+    $('servo-mode-status').textContent = !state.connected
+      ? 'Kết nối MQTT để điều khiển servo'
+      : state.servoMode === 'manual' ? 'Chế độ thủ công · chọn Mở hoặc Đóng' : 'Chế độ tự động';
+    $('servo-list').querySelectorAll('button[data-servo]').forEach((button) => {
+      button.disabled = !state.connected || state.servoMode !== 'manual';
+    });
   }
 
   function sendCommand(command) {
@@ -407,7 +463,10 @@
       $('form-message').textContent = 'Đã kết nối. Đang đăng ký nhận trạng thái ESP32…';
       client.subscribe(`${root}/#`, { qos: 0 }, (error) => {
         if (error) $('form-message').textContent = `Kết nối được nhưng đăng ký topic lỗi: ${error.message}`;
-        else $('form-message').textContent = `Đã kết nối và theo dõi ${root}/#`;
+        else {
+          $('form-message').textContent = `Đã kết nối và theo dõi ${root}/#`;
+          client.publish(`${root}/cmd`, 'SERVO:GET', { qos: 1, retain: false });
+        }
       });
       renderConnection(); renderControls(); renderCameraControls(); updateSimBadge(); updateSimConveyorVisual();
     });
@@ -613,7 +672,27 @@
     $('camera-select-0').addEventListener('click', () => selectCamera(0));
     $('camera-select-1').addEventListener('click', () => selectCamera(1));
     $('clear-events').addEventListener('click', () => { state.events = []; $('event-list').innerHTML = '<tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr>'; });
-    renderServoButtons(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderCameraControls(); renderConnection(); initCameraStream(); initDialog(); initSimulation(); initMagicCards();
+    $('servo-mode-auto').addEventListener('click', () => sendCommand('SERVO:MODE:AUTO'));
+    $('servo-mode-manual').addEventListener('click', () => sendCommand('SERVO:MODE:MANUAL'));
+    $('servo-home-angle').value = localStorage.getItem('ecosort-servo-home') || '0';
+    $('servo-open-angle').value = localStorage.getItem('ecosort-servo-open') || '55';
+    $('servo-home-save').addEventListener('click', () => {
+      const angle = Number($('servo-home-angle').value);
+      if (!Number.isInteger(angle) || angle < 0 || angle > 90) {
+        addEvent('Góc servo không hợp lệ', 'Nhập số nguyên từ 0 đến 90 độ.', 'HMI');
+        return;
+      }
+      sendCommand(`SERVO:HOME:${angle}`);
+    });
+    $('servo-open-save').addEventListener('click', () => {
+      const angle = Number($('servo-open-angle').value);
+      if (!Number.isInteger(angle) || angle < 0 || angle > 90) {
+        addEvent('Góc servo không hợp lệ', 'Nhập số nguyên từ 0 đến 90 độ.', 'HMI');
+        return;
+      }
+      sendCommand(`SERVO:OPEN:${angle}`);
+    });
+    renderServoButtons(); renderServoControls(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderCameraControls(); renderConnection(); initCameraStream(); initDialog(); initSimulation(); initMagicCards();
   }
   init();
 })();

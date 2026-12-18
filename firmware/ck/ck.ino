@@ -1,6 +1,7 @@
 #include <ESP32Servo.h>
 #include <HTTPClient.h>
 #include <PubSubClient.h>
+#include <Preferences.h>
 #include <WiFi.h>
 
 // ==================== 1. CẤU HÌNH WI-FI (BẮT BUỘC 2.4GHz) ====================
@@ -47,10 +48,8 @@ const int PIN_RELAY_2 = 26;    // Relay 2 (COM2 nối motor)
 #define RELAY_OFF HIGH      // Ngược lại với RELAY_ON
 #define MOTOR_REVERSE false // Đổi thành true nếu băng tải chạy ngược chiều
 
-#define SERVO_HOME_ANGLE 0 // Góc chờ ban đầu
-const int SERVO_PUSH_ANGLES[3] = {55, 55,
-                                  70}; // Góc quay ngang từng Servo: Servo 1
-                                       // (55°), Servo 2 (55°), Servo 3 (70°)
+int servoHomeAngle = 0; // Góc đóng/chờ dùng chung cho cả 3 servo
+int servoOpenAngle = 55; // Góc mở dùng chung cho cả 3 servo
 
 #define CAMERA_SETTLE_MS                                                       \
   300UL // Đợi 0.3s sau khi dừng băng tải để vật đứng hẳn rồi mới chụp
@@ -182,32 +181,32 @@ void applyCameraResult(String label, unsigned long now) {
   if (label == "giay" || label == "paper" || label == "cuc giay") {
     lastItemLabel = "giay";
     if (!servoManualMode) {
-      servos[0].write(SERVO_PUSH_ANGLES[0]);
+      servos[0].write(servoOpenAngle);
       servoWaitingBin[0] = true;
     }
     Serial.printf(
         "[CAMERA] Nhan dien: GIAY -> Mo Servo 1 (%d do), cho roi vao Ro 1.\n",
-        SERVO_PUSH_ANGLES[0]);
+        servoOpenAngle);
   } else if (label == "lon" || label == "can" || label == "metal" ||
              label == "lon nuoc") {
     lastItemLabel = "lon";
     if (!servoManualMode) {
-      servos[1].write(SERVO_PUSH_ANGLES[1]);
+      servos[1].write(servoOpenAngle);
       servoWaitingBin[1] = true;
     }
     Serial.printf(
         "[CAMERA] Nhan dien: LON -> Mo Servo 2 (%d do), cho roi vao Ro 2.\n",
-        SERVO_PUSH_ANGLES[1]);
+        servoOpenAngle);
   } else if (label == "nhua" || label == "plastic" || label == "cap" ||
              label == "nap chai nhua") {
     lastItemLabel = "nhua";
     if (!servoManualMode) {
-      servos[2].write(SERVO_PUSH_ANGLES[2]);
+      servos[2].write(servoOpenAngle);
       servoWaitingBin[2] = true;
     }
     Serial.printf(
         "[CAMERA] Nhan dien: NHUA -> Mo Servo 3 (%d do), cho roi vao Ro 3.\n",
-        SERVO_PUSH_ANGLES[2]);
+        servoOpenAngle);
   } else {
     lastItemLabel = "khac";
     Serial.println(
@@ -303,6 +302,61 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
   if (strcmp(topic, TOPIC_CMD) == 0) {
     msg.toUpperCase();
     if (msg.startsWith("SERVO:")) {
+      if (msg == "SERVO:GET") {
+        char payload[192];
+        snprintf(payload, sizeof(payload),
+                 "{\"ok\":true,\"command\":\"SERVO:GET\",\"message\":\"Cau hinh servo hien tai\",\"home_angle\":%d,\"open_angle\":%d}",
+                 servoHomeAngle, servoOpenAngle);
+        mqttClient.publish(TOPIC_ACK, payload, false);
+        Serial.printf("[SERVO] Cau hinh dang dung: dong=%d, mo=%d do.\n",
+                      servoHomeAngle, servoOpenAngle);
+        return;
+      }
+      if (msg.startsWith("SERVO:HOME:")) {
+        String angleText = msg.substring(11);
+        bool validNumber = angleText.length() > 0;
+        for (unsigned int i = 0; i < angleText.length(); ++i)
+          validNumber = validNumber && isDigit(angleText[i]);
+        int requestedAngle = validNumber ? angleText.toInt() : -1;
+        if (requestedAngle < 0 || requestedAngle > 90) {
+          publishCommandAck(msg.c_str(), "Goc mac dinh phai tu 0 den 90 do", false);
+          return;
+        }
+        Preferences preferences;
+        preferences.begin("ecosort", false);
+        preferences.putUChar("servoHome", (uint8_t)requestedAngle);
+        preferences.end();
+        servoHomeAngle = requestedAngle;
+        for (int i = 0; i < 3; ++i) {
+          servos[i].write(servoHomeAngle);
+          servoWaitingBin[i] = false;
+        }
+        Serial.printf("[SERVO] Dat goc dong chung: %d do.\n", servoHomeAngle);
+        publishCommandAck(msg.c_str(), "Da luu goc mac dinh cho ca 3 servo", true);
+        return;
+      }
+      if (msg.startsWith("SERVO:OPEN:")) {
+        String angleText = msg.substring(11);
+        bool validNumber = angleText.length() > 0;
+        for (unsigned int i = 0; i < angleText.length(); ++i)
+          validNumber = validNumber && isDigit(angleText[i]);
+        int requestedAngle = validNumber ? angleText.toInt() : -1;
+        if (requestedAngle < 0 || requestedAngle > 90) {
+          publishCommandAck(msg.c_str(), "Goc mo phai tu 0 den 90 do", false);
+          return;
+        }
+        Preferences preferences;
+        preferences.begin("ecosort", false);
+        preferences.putUChar("servoOpen", (uint8_t)requestedAngle);
+        preferences.end();
+        servoOpenAngle = requestedAngle;
+        Serial.printf("[SERVO] Dat goc mo chung: %d do.\n", servoOpenAngle);
+        char response[96];
+        snprintf(response, sizeof(response), "Da luu goc mo %d do cho ca 3 servo",
+                 servoOpenAngle);
+        publishCommandAck(msg.c_str(), response, true);
+        return;
+      }
       if (msg == "SERVO:MODE:MANUAL") {
         servoManualMode = true;
         Serial.println("[SERVO] Chuyen sang che do THU CONG.");
@@ -312,7 +366,7 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
       if (msg == "SERVO:MODE:AUTO") {
         servoManualMode = false;
         for (int i = 0; i < 3; ++i) {
-          servos[i].write(SERVO_HOME_ANGLE);
+          servos[i].write(servoHomeAngle);
           servoWaitingBin[i] = false;
         }
         Serial.println("[SERVO] Chuyen sang che do TU DONG.");
@@ -336,12 +390,12 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
       }
       int servoIndex = servoNumber - 1;
       if (action == "OPEN") {
-        servos[servoIndex].write(SERVO_PUSH_ANGLES[servoIndex]);
+        servos[servoIndex].write(servoOpenAngle);
         servoWaitingBin[servoIndex] = true;
         Serial.printf("[SERVO] Mo Servo %d theo lenh HMI.\n", servoNumber);
         publishCommandAck(msg.c_str(), "Đã mở servo", true);
       } else if (action == "CLOSE") {
-        servos[servoIndex].write(SERVO_HOME_ANGLE);
+        servos[servoIndex].write(servoHomeAngle);
         servoWaitingBin[servoIndex] = false;
         Serial.printf("[SERVO] Dong Servo %d theo lenh HMI.\n", servoNumber);
         publishCommandAck(msg.c_str(), "Đã đóng servo", true);
@@ -551,11 +605,11 @@ void processBins(unsigned long now) {
         if (!servoManualMode && b < 3 && servoWaitingBin[b] && sysState == SYS_RUNNING &&
             conveyorRunning &&
             (now - conveyorResumedAt >= BIN_GUARD_DELAY_MS)) {
-          servos[b].write(SERVO_HOME_ANGLE);
+          servos[b].write(servoHomeAngle);
           servoWaitingBin[b] = false;
           Serial.printf(
               "[RO %d] Vat da roi vao ro -> Servo %d quay ve %d do.\n", b + 1,
-              b + 1, SERVO_HOME_ANGLE);
+              b + 1, servoHomeAngle);
         }
       }
 
@@ -604,6 +658,18 @@ void setup() {
   delay(300);
   Serial.println("\n=== HE THONG PHAN LOAI RAC BANG CAMERA + MQTT ===");
 
+  Preferences preferences;
+  preferences.begin("ecosort", true);
+  servoHomeAngle = preferences.getUChar("servoHome", 0);
+  servoOpenAngle = preferences.getUChar("servoOpen", 55);
+  preferences.end();
+  if (servoHomeAngle > 90)
+    servoHomeAngle = 0;
+  if (servoOpenAngle > 90)
+    servoOpenAngle = 55;
+  Serial.printf("[SERVO] Goc dong mac dinh: %d do.\n", servoHomeAngle);
+  Serial.printf("[SERVO] Goc mo mac dinh: %d do.\n", servoOpenAngle);
+
   // 1. Bật Relay chạy băng tải ngay khi cấp nguồn (cầu H)
   digitalWrite(PIN_RELAY_1, MOTOR_REVERSE ? RELAY_OFF : RELAY_ON);
   digitalWrite(PIN_RELAY_2, MOTOR_REVERSE ? RELAY_ON : RELAY_OFF);
@@ -624,7 +690,7 @@ void setup() {
   for (int i = 0; i < 3; i++) {
     servos[i].setPeriodHertz(50);
     servos[i].attach(SERVO_PINS[i], 500, 2400);
-    servos[i].write(SERVO_HOME_ANGLE);
+    servos[i].write(servoHomeAngle);
   }
 
   // 4. Cấu hình MQTT, Backend HTTP task & Wi-Fi
