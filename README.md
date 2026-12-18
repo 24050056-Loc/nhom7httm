@@ -11,7 +11,7 @@ Repository gom ung dung phan loai rac FastAPI/MySQL, cong cu gan nhan va train Y
 cd backend
 python -m pip install -r requirements.txt
 $env:DB_PASS = "mat_khau_MySQL"
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+ 
 ```
 
 Lenh nay chay FastAPI tren `0.0.0.0:8000` de thiet bi trong mang LAN co the truy cap. Ung dung mo tren may tinh tai `http://localhost:8000`; tai lieu API tai `/docs`. Co the cau hinh `DB_HOST`, `DB_USER`, `DB_PASS` va `DB_NAME` bang bien moi truong.
