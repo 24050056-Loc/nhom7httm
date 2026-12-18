@@ -1,12 +1,12 @@
 #include <ESP32Servo.h>
 #include <HTTPClient.h>
 #include <PubSubClient.h>
+#include <Preferences.h>
 #include <WiFi.h>
 
 // ==================== 1. CẤU HÌNH WI-FI (BẮT BUỘC 2.4GHz) ====================
-const char *WIFI_SSID = "BDU - Smart Lab 2.4 GHZ";
-const char *WIFI_PASSWORD = "Fira@2024";
-
+const char *WIFI_SSID = "Redmi Note 12";
+const char *WIFI_PASSWORD = "88888888";
 // ==================== 2. CẤU HÌNH MQTT ====================
 const char *MQTT_BROKER = "broker.emqx.io";
 const int MQTT_PORT = 1883;
@@ -22,6 +22,7 @@ const char *TOPIC_ALERT =
     "phanloairac/alert"; // ESP32 -> Web/PC: cảnh báo đầy (> 10s)
 const char *TOPIC_CMD =
     "phanloairac/cmd"; // Web/PC -> ESP32: START / STOP / RESET
+const char *TOPIC_ACK = "phanloairac/ack"; // ESP32 -> HMI: xác nhận lệnh
 
 // ==================== 2B. CẤU HÌNH BACKEND FASTAPI (POST /api/bo-rac)
 // ====================
@@ -35,7 +36,7 @@ const char *BIN_BACKEND_CODES[4] = {"giay", "lon", "nhua", "hon_hop"};
 // ====================
 const int PIN_PROX_1 = 13; // Tiệm cận 1 (đặt dưới Camera)
 const int BIN_PINS[4] = {
-    32, 19, 33, 23}; // Rổ 1 (Giấy: 32), Rổ 2 (Lon: 19 - tránh GPIO 2), Rổ 3 (Nhựa: 33), Rổ 4 (Khác: 23)
+    32, 17, 33, 23}; // Rổ 1 (Giấy: 32), Rổ 2 (Lon: GPIO 17), Rổ 3 (Nhựa: 33), Rổ 4 (Khác: 23)
 const int SERVO_PINS[3] = {22, 21,
                            4}; // Servo 1 (Giấy), Servo 2 (Lon), Servo 3 (Nhựa)
 const int PIN_RELAY_1 = 25;    // Relay 1 (COM1 nối motor)
@@ -47,10 +48,8 @@ const int PIN_RELAY_2 = 26;    // Relay 2 (COM2 nối motor)
 #define RELAY_OFF HIGH      // Ngược lại với RELAY_ON
 #define MOTOR_REVERSE false // Đổi thành true nếu băng tải chạy ngược chiều
 
-#define SERVO_HOME_ANGLE 0 // Góc chờ ban đầu
-const int SERVO_PUSH_ANGLES[3] = {55, 55,
-                                  70}; // Góc quay ngang từng Servo: Servo 1
-                                       // (55°), Servo 2 (55°), Servo 3 (70°)
+int servoHomeAngle = 0; // Góc đóng/chờ dùng chung cho cả 3 servo
+int servoOpenAngle = 55; // Góc mở dùng chung cho cả 3 servo
 
 #define CAMERA_SETTLE_MS                                                       \
   300UL // Đợi 0.3s sau khi dừng băng tải để vật đứng hẳn rồi mới chụp
@@ -85,6 +84,7 @@ unsigned long stateStartTime = 0;
 unsigned long conveyorResumedAt = 0;
 bool triggerSent = false;
 String lastItemLabel = "none";
+bool servoManualMode = false;
 
 // Trạng thái 3 Servo (true = đang mở góc 75 độ chờ vật rơi vào rổ tương ứng)
 bool servoWaitingBin[3] = {false, false, false};
@@ -107,6 +107,7 @@ bool conveyorRunning = true;
 bool remoteStop = false;
 bool wifiConnected = false;
 unsigned long lastMqttReconnectAttempt = 0;
+uint8_t lastPublishedSensorMask = 0xFF;
 
 // Hàng đợi gửi sự kiện bỏ rác lên Backend FastAPI (chạy nền trên Core 0, không
 // chặn băng tải/servo)
@@ -179,27 +180,33 @@ void applyCameraResult(String label, unsigned long now) {
 
   if (label == "giay" || label == "paper" || label == "cuc giay") {
     lastItemLabel = "giay";
-    servos[0].write(SERVO_PUSH_ANGLES[0]);
-    servoWaitingBin[0] = true;
+    if (!servoManualMode) {
+      servos[0].write(servoOpenAngle);
+      servoWaitingBin[0] = true;
+    }
     Serial.printf(
         "[CAMERA] Nhan dien: GIAY -> Mo Servo 1 (%d do), cho roi vao Ro 1.\n",
-        SERVO_PUSH_ANGLES[0]);
+        servoOpenAngle);
   } else if (label == "lon" || label == "can" || label == "metal" ||
              label == "lon nuoc") {
     lastItemLabel = "lon";
-    servos[1].write(SERVO_PUSH_ANGLES[1]);
-    servoWaitingBin[1] = true;
+    if (!servoManualMode) {
+      servos[1].write(servoOpenAngle);
+      servoWaitingBin[1] = true;
+    }
     Serial.printf(
         "[CAMERA] Nhan dien: LON -> Mo Servo 2 (%d do), cho roi vao Ro 2.\n",
-        SERVO_PUSH_ANGLES[1]);
+        servoOpenAngle);
   } else if (label == "nhua" || label == "plastic" || label == "cap" ||
              label == "nap chai nhua") {
     lastItemLabel = "nhua";
-    servos[2].write(SERVO_PUSH_ANGLES[2]);
-    servoWaitingBin[2] = true;
+    if (!servoManualMode) {
+      servos[2].write(servoOpenAngle);
+      servoWaitingBin[2] = true;
+    }
     Serial.printf(
         "[CAMERA] Nhan dien: NHUA -> Mo Servo 3 (%d do), cho roi vao Ro 3.\n",
-        SERVO_PUSH_ANGLES[2]);
+        servoOpenAngle);
   } else {
     lastItemLabel = "khac";
     Serial.println(
@@ -215,6 +222,13 @@ void applyCameraResult(String label, unsigned long now) {
 void publishData() {
   if (!mqttClient.connected())
     return;
+  uint8_t sensorMask = 0;
+  if (digitalRead(PIN_PROX_1) == SENSOR_ACTIVE)
+    sensorMask |= 1U;
+  for (int i = 0; i < 4; ++i) {
+    if (digitalRead(BIN_PINS[i]) == SENSOR_ACTIVE)
+      sensorMask |= (1U << (i + 1));
+  }
   const char *stateName = (sysState == SYS_RUNNING)       ? "RUNNING"
                           : (sysState == SYS_WAIT_CAMERA) ? "WAIT_CAMERA"
                                                           : "SERVO_SETTLE";
@@ -226,12 +240,27 @@ void publishData() {
            "d,\"ro2_sensor\":%d,\"ro3_sensor\":%d,\"ro4_sensor\":%d}",
            binCount[0], binCount[1], binCount[2], binCount[3],
            conveyorRunning ? "ON" : "OFF", stateName, lastItemLabel.c_str(),
-           digitalRead(PIN_PROX_1) == SENSOR_ACTIVE ? 1 : 0,
-           digitalRead(BIN_PINS[0]) == SENSOR_ACTIVE ? 1 : 0,
-           digitalRead(BIN_PINS[1]) == SENSOR_ACTIVE ? 1 : 0,
-           digitalRead(BIN_PINS[2]) == SENSOR_ACTIVE ? 1 : 0,
-           digitalRead(BIN_PINS[3]) == SENSOR_ACTIVE ? 1 : 0);
-  mqttClient.publish(TOPIC_DATA, payload, true);
+           (sensorMask & 1U) ? 1 : 0,
+           (sensorMask & (1U << 1)) ? 1 : 0,
+           (sensorMask & (1U << 2)) ? 1 : 0,
+           (sensorMask & (1U << 3)) ? 1 : 0,
+           (sensorMask & (1U << 4)) ? 1 : 0);
+  if (mqttClient.publish(TOPIC_DATA, payload, true))
+    lastPublishedSensorMask = sensorMask;
+}
+
+void publishSensorChanges() {
+  if (!mqttClient.connected())
+    return;
+  uint8_t sensorMask = 0;
+  if (digitalRead(PIN_PROX_1) == SENSOR_ACTIVE)
+    sensorMask |= 1U;
+  for (int i = 0; i < 4; ++i) {
+    if (digitalRead(BIN_PINS[i]) == SENSOR_ACTIVE)
+      sensorMask |= (1U << (i + 1));
+  }
+  if (sensorMask != lastPublishedSensorMask)
+    publishData();
 }
 
 void publishAlert() {
@@ -243,6 +272,16 @@ void publishAlert() {
            binFull[0] ? "true" : "false", binFull[1] ? "true" : "false",
            binFull[2] ? "true" : "false", binFull[3] ? "true" : "false");
   mqttClient.publish(TOPIC_ALERT, payload, true);
+}
+
+void publishCommandAck(const char *command, const char *message, bool ok) {
+  if (!mqttClient.connected())
+    return;
+  char payload[256];
+  snprintf(payload, sizeof(payload),
+           "{\"ok\":%s,\"command\":\"%s\",\"message\":\"%s\"}",
+           ok ? "true" : "false", command, message);
+  mqttClient.publish(TOPIC_ACK, payload, false);
 }
 
 void mqttCallback(char *topic, byte *payload, unsigned int length) {
@@ -262,7 +301,108 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
 
   if (strcmp(topic, TOPIC_CMD) == 0) {
     msg.toUpperCase();
-    if (msg == "STOP") {
+    if (msg.startsWith("SERVO:")) {
+      if (msg == "SERVO:GET") {
+        char payload[192];
+        snprintf(payload, sizeof(payload),
+                 "{\"ok\":true,\"command\":\"SERVO:GET\",\"message\":\"Cau hinh servo hien tai\",\"home_angle\":%d,\"open_angle\":%d}",
+                 servoHomeAngle, servoOpenAngle);
+        mqttClient.publish(TOPIC_ACK, payload, false);
+        Serial.printf("[SERVO] Cau hinh dang dung: dong=%d, mo=%d do.\n",
+                      servoHomeAngle, servoOpenAngle);
+        return;
+      }
+      if (msg.startsWith("SERVO:HOME:")) {
+        String angleText = msg.substring(11);
+        bool validNumber = angleText.length() > 0;
+        for (unsigned int i = 0; i < angleText.length(); ++i)
+          validNumber = validNumber && isDigit(angleText[i]);
+        int requestedAngle = validNumber ? angleText.toInt() : -1;
+        if (requestedAngle < 0 || requestedAngle > 90) {
+          publishCommandAck(msg.c_str(), "Goc mac dinh phai tu 0 den 90 do", false);
+          return;
+        }
+        Preferences preferences;
+        preferences.begin("ecosort", false);
+        preferences.putUChar("servoHome", (uint8_t)requestedAngle);
+        preferences.end();
+        servoHomeAngle = requestedAngle;
+        for (int i = 0; i < 3; ++i) {
+          servos[i].write(servoHomeAngle);
+          servoWaitingBin[i] = false;
+        }
+        Serial.printf("[SERVO] Dat goc dong chung: %d do.\n", servoHomeAngle);
+        publishCommandAck(msg.c_str(), "Da luu goc mac dinh cho ca 3 servo", true);
+        return;
+      }
+      if (msg.startsWith("SERVO:OPEN:")) {
+        String angleText = msg.substring(11);
+        bool validNumber = angleText.length() > 0;
+        for (unsigned int i = 0; i < angleText.length(); ++i)
+          validNumber = validNumber && isDigit(angleText[i]);
+        int requestedAngle = validNumber ? angleText.toInt() : -1;
+        if (requestedAngle < 0 || requestedAngle > 90) {
+          publishCommandAck(msg.c_str(), "Goc mo phai tu 0 den 90 do", false);
+          return;
+        }
+        Preferences preferences;
+        preferences.begin("ecosort", false);
+        preferences.putUChar("servoOpen", (uint8_t)requestedAngle);
+        preferences.end();
+        servoOpenAngle = requestedAngle;
+        Serial.printf("[SERVO] Dat goc mo chung: %d do.\n", servoOpenAngle);
+        char response[96];
+        snprintf(response, sizeof(response), "Da luu goc mo %d do cho ca 3 servo",
+                 servoOpenAngle);
+        publishCommandAck(msg.c_str(), response, true);
+        return;
+      }
+      if (msg == "SERVO:MODE:MANUAL") {
+        servoManualMode = true;
+        Serial.println("[SERVO] Chuyen sang che do THU CONG.");
+        publishCommandAck(msg.c_str(), "Đã chuyển sang thủ công", true);
+        return;
+      }
+      if (msg == "SERVO:MODE:AUTO") {
+        servoManualMode = false;
+        for (int i = 0; i < 3; ++i) {
+          servos[i].write(servoHomeAngle);
+          servoWaitingBin[i] = false;
+        }
+        Serial.println("[SERVO] Chuyen sang che do TU DONG.");
+        publishCommandAck(msg.c_str(), "Đã chuyển sang tự động", true);
+        return;
+      }
+      int separator = msg.indexOf(':', 6);
+      if (separator < 0) {
+        publishCommandAck(msg.c_str(), "Lệnh servo sai định dạng", false);
+        return;
+      }
+      int servoNumber = msg.substring(6, separator).toInt();
+      String action = msg.substring(separator + 1);
+      if (servoNumber < 1 || servoNumber > 3) {
+        publishCommandAck(msg.c_str(), "Số servo phải từ 1 đến 3", false);
+        return;
+      }
+      if (!servoManualMode) {
+        publishCommandAck(msg.c_str(), "Hãy chuyển sang chế độ thủ công trước", false);
+        return;
+      }
+      int servoIndex = servoNumber - 1;
+      if (action == "OPEN") {
+        servos[servoIndex].write(servoOpenAngle);
+        servoWaitingBin[servoIndex] = true;
+        Serial.printf("[SERVO] Mo Servo %d theo lenh HMI.\n", servoNumber);
+        publishCommandAck(msg.c_str(), "Đã mở servo", true);
+      } else if (action == "CLOSE") {
+        servos[servoIndex].write(servoHomeAngle);
+        servoWaitingBin[servoIndex] = false;
+        Serial.printf("[SERVO] Dong Servo %d theo lenh HMI.\n", servoNumber);
+        publishCommandAck(msg.c_str(), "Đã đóng servo", true);
+      } else {
+        publishCommandAck(msg.c_str(), "Lệnh servo phải là OPEN hoặc CLOSE", false);
+      }
+    } else if (msg == "STOP") {
       remoteStop = true;
       updateConveyorState();
     } else if (msg == "START") {
@@ -462,14 +602,14 @@ void processBins(unsigned long now) {
         // Rổ 1 (Giấy), Rổ 2 (Lon), Rổ 3 (Nhựa): Chỉ trả Servo về 0 độ khi
         // băng tải đã chạy lại và có vật MỚI rơi vào rổ (tránh đóng ngay nếu
         // cảm biến đang bị kẹt mức LOW, đặc biệt trên GPIO 2).
-        if (b < 3 && servoWaitingBin[b] && sysState == SYS_RUNNING &&
+        if (!servoManualMode && b < 3 && servoWaitingBin[b] && sysState == SYS_RUNNING &&
             conveyorRunning &&
             (now - conveyorResumedAt >= BIN_GUARD_DELAY_MS)) {
-          servos[b].write(SERVO_HOME_ANGLE);
+          servos[b].write(servoHomeAngle);
           servoWaitingBin[b] = false;
           Serial.printf(
               "[RO %d] Vat da roi vao ro -> Servo %d quay ve %d do.\n", b + 1,
-              b + 1, SERVO_HOME_ANGLE);
+              b + 1, servoHomeAngle);
         }
       }
 
@@ -514,8 +654,21 @@ void handleSerialTest(unsigned long now) {
 // ==================== SETUP & LOOP ====================
 void setup() {
   Serial.begin(115200);
+  Serial.setTimeout(10); // Tranh block loop toi 1s neu Serial chi nhan duoc mot phan dong.
   delay(300);
   Serial.println("\n=== HE THONG PHAN LOAI RAC BANG CAMERA + MQTT ===");
+
+  Preferences preferences;
+  preferences.begin("ecosort", true);
+  servoHomeAngle = preferences.getUChar("servoHome", 0);
+  servoOpenAngle = preferences.getUChar("servoOpen", 55);
+  preferences.end();
+  if (servoHomeAngle > 90)
+    servoHomeAngle = 0;
+  if (servoOpenAngle > 90)
+    servoOpenAngle = 55;
+  Serial.printf("[SERVO] Goc dong mac dinh: %d do.\n", servoHomeAngle);
+  Serial.printf("[SERVO] Goc mo mac dinh: %d do.\n", servoOpenAngle);
 
   // 1. Bật Relay chạy băng tải ngay khi cấp nguồn (cầu H)
   digitalWrite(PIN_RELAY_1, MOTOR_REVERSE ? RELAY_OFF : RELAY_ON);
@@ -537,7 +690,7 @@ void setup() {
   for (int i = 0; i < 3; i++) {
     servos[i].setPeriodHertz(50);
     servos[i].attach(SERVO_PINS[i], 500, 2400);
-    servos[i].write(SERVO_HOME_ANGLE);
+    servos[i].write(servoHomeAngle);
   }
 
   // 4. Cấu hình MQTT, Backend HTTP task & Wi-Fi
@@ -566,6 +719,9 @@ void loop() {
   processBins(now);
   handleSerialTest(now);
   maintainMQTT(now);
+  // Publish input transitions immediately instead of waiting for the 2 s
+  // telemetry refresh. Counting/debounce logic above remains independent.
+  publishSensorChanges();
 
   // Refresh retained telemetry so the HMI can show sensor/conveyor state
   // even when no new item has been sorted recently.

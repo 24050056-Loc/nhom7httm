@@ -369,6 +369,11 @@ def main():
     )
     parser.add_argument("--stream-host", default="127.0.0.1", help="Dia chi phat luong video (mac dinh chi may nay)")
     parser.add_argument("--stream-port", type=int, default=8766, help="Cong phat luong video cho HMI")
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Khong mo cua so OpenCV; van phat video va nhan dien qua luong HMI",
+    )
     args = parser.parse_args()
 
     weights = args.weights.resolve()
@@ -454,8 +459,14 @@ def main():
         last_stream_update = 0
         detection_deadline = None
         window_name = "YOLOv8 - nhan dien camera"
-        cv2.namedWindow(window_name)
-        cv2.setMouseCallback(window_name, roi_editor.handle_mouse)
+        gui_enabled = not args.headless
+        if gui_enabled:
+            try:
+                cv2.namedWindow(window_name)
+                cv2.setMouseCallback(window_name, roi_editor.handle_mouse)
+            except cv2.error as exc:
+                gui_enabled = False
+                print(f"[CAMERA] OpenCV khong co GUI; chuyen sang headless: {exc}")
         while True:
             while True:
                 try:
@@ -626,8 +637,14 @@ def main():
                 if encoded:
                     frame_buffer.update(jpeg.tobytes())
                     last_stream_update = now
-            cv2.imshow(window_name, display_frame)
-            key = cv2.waitKey(1) & 0xFF
+            key = -1
+            if gui_enabled:
+                try:
+                    cv2.imshow(window_name, display_frame)
+                    key = cv2.waitKey(1) & 0xFF
+                except cv2.error as exc:
+                    gui_enabled = False
+                    print(f"[CAMERA] Khong the hien thi OpenCV; chuyen sang headless: {exc}")
             if roi_editor.consume_save_request():
                 try:
                     save_roi_config(ROI_CONFIG_PATH, roi_editor.roi, frame)
@@ -648,7 +665,10 @@ def main():
             stream_server.server_close()
         if "capture" in locals():
             capture.release()
-            cv2.destroyAllWindows()
+            try:
+                cv2.destroyAllWindows()
+            except cv2.error:
+                pass
         if client.is_connected():
             status = camera_status(client, args.topic_root, selected_camera, False, "offline")
             if status is not None:
