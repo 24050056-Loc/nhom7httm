@@ -18,6 +18,7 @@ from webcam_detect import (
     parse_camera_selection,
     load_roi_config,
     save_roi_config,
+    update_detection_streak,
 )
 
 
@@ -173,6 +174,18 @@ class WebcamDetectionTests(unittest.TestCase):
         self.assertTrue(is_detection_trigger("phanloairac/trigger", " detect "))
         self.assertFalse(is_detection_trigger("phanloairac/cmd", "DETECT"))
         self.assertFalse(is_detection_trigger("phanloairac/trigger", "START"))
+
+    def test_detection_streak_requires_same_label_five_times(self):
+        label, streak = update_detection_streak(None, 0, "lon")
+        self.assertEqual((label, streak), ("lon", 1))
+        for expected_streak in range(2, 6):
+            label, streak = update_detection_streak(label, streak, "lon")
+            self.assertEqual((label, streak), ("lon", expected_streak))
+
+        label, streak = update_detection_streak(label, streak, "giay")
+        self.assertEqual((label, streak), ("giay", 1))
+        label, streak = update_detection_streak(label, streak, None)
+        self.assertEqual((label, streak), (None, 0))
 
     def test_highest_confidence_supported_detection_is_selected(self):
         result = FakeResult(

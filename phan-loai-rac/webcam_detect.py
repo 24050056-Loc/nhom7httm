@@ -27,6 +27,7 @@ DEFAULT_CONFIDENCE_THRESHOLD = 0.75
 MIN_INFERENCE_CONFIDENCE = 0.001
 CAMERA_TRIGGER_TIMEOUT = 3.5
 MIXED_GRACE_SECONDS = 0.45
+DETECTION_CONFIRMATIONS = 5
 STREAM_FPS = 30
 STREAM_UPDATE_INTERVAL = 1 / STREAM_FPS
 DEFAULT_ROI_BOUNDS = (0.24, 0.26, 0.83, 0.98)
@@ -182,6 +183,15 @@ def classify_detection(result, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD
     if confidence <= confidence_threshold:
         return "khac", confidence
     return waste_code or "khac", confidence
+
+
+def update_detection_streak(previous_label, streak, label):
+    """Return the current label and consecutive confirmation count."""
+    if label is None:
+        return None, 0
+    if label == previous_label:
+        return label, streak + 1
+    return label, 1
 
 
 def default_roi(frame):
@@ -475,6 +485,8 @@ def main():
         detection_deadline = None
         detection_started_at = None
         pending_mixed_result = None
+        detection_label = None
+        detection_streak = 0
         window_name = "YOLOv8 - nhan dien camera"
         gui_enabled = not args.headless
         if gui_enabled:
@@ -498,6 +510,8 @@ def main():
                     if hasattr(capture, "grab"):
                         for _ in range(2):
                             capture.grab()
+                    detection_label = None
+                    detection_streak = 0
                     print(
                         f"[CAMERA] Nhan DETECT; bat dau nhan dien trong "
                         f"{CAMERA_TRIGGER_TIMEOUT:g}s."
@@ -541,6 +555,7 @@ def main():
             result = None
             label = None
             confidence = None
+            published = False
             detection_active = detection_deadline is not None
             if detection_active:
                 inference_frame = frame[roi_y:roi_y + roi_height, roi_x:roi_x + roi_width]
@@ -553,23 +568,33 @@ def main():
                     verbose=False,
                 )[0]
                 label, confidence = classify_detection(result, args.conf)
+                detection_label, detection_streak = update_detection_streak(
+                    detection_label,
+                    detection_streak,
+                    label,
+                )
                 now = time.monotonic()
                 if label == "khac":
                     pending_mixed_result = (result, confidence)
                     if detection_started_at is not None and (now - detection_started_at) < MIXED_GRACE_SECONDS:
                         label = None
                 if now >= detection_deadline:
-                    if label is None and pending_mixed_result is not None:
-                        label = "khac"
+                    print(
+                        "[CAMERA] Het 3.5s khong co 5 lan nhan dien lien tiep; "
+                        "gui rac tong hop."
+                    )
+                    label = "khac"
+                    confidence = None
+                    if pending_mixed_result is not None:
                         result, confidence = pending_mixed_result
-                    else:
-                        print("[CAMERA] Het thoi gian cho ket qua; ESP32 se tu xu ly timeout.")
-                        detection_deadline = None
-                        detection_started_at = None
-                        pending_mixed_result = None
-                        camera_status(client, args.topic_root, selected_camera, True, "waiting_for_trigger")
-                        label = None
-                if label is not None:
+                    detection_deadline = None
+                    detection_started_at = None
+                    pending_mixed_result = None
+                    detection_label = None
+                    detection_streak = 0
+                elif detection_streak < DETECTION_CONFIRMATIONS:
+                    label = None
+                elif label is not None:
                     publish_info = client.publish(
                         f"{args.topic_root.rstrip('/')}/result",
                         label,
@@ -589,6 +614,8 @@ def main():
                         detection_deadline = None
                         detection_started_at = None
                         pending_mixed_result = None
+                        detection_label = None
+                        detection_streak = 0
                         camera_status(
                             client,
                             args.topic_root,
@@ -596,6 +623,29 @@ def main():
                             True,
                             "waiting_for_trigger",
                         )
+                    published = True
+                if label == "khac" and detection_deadline is None:
+                    if not published:
+                        publish_info = client.publish(
+                            f"{args.topic_root.rstrip('/')}/result",
+                            "khac",
+                            qos=1,
+                            retain=False,
+                        )
+                        if publish_info.rc != mqtt.MQTT_ERR_SUCCESS:
+                            print(
+                                "[MQTT] Gui ket qua rac tong hop that bai "
+                                f"(ma {publish_info.rc})."
+                            )
+                        else:
+                            print("Nhan dien: khac (rac tong hop)")
+                            camera_status(
+                                client,
+                                args.topic_root,
+                                selected_camera,
+                                True,
+                                "waiting_for_trigger",
+                            )
             display_frame = frame.copy()
             if label is None:
                 cv2.putText(
