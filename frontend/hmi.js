@@ -96,9 +96,15 @@
     $('mode-auto').disabled = !state.connected;
     $('mode-manual').disabled = !state.connected;
     $('control-lock').textContent = !state.connected ? '🔒 Chưa kết nối MQTT' : '● Gửi START / STOP qua MQTT';
-    $('conveyor-toggle').disabled = !state.connected;
-    $('conveyor-toggle').classList.toggle('on', state.conveyor === true);
-    $('conveyor-status').textContent = state.conveyor === null ? 'Chờ ESP32 gửi trạng thái' : running ? 'ESP32 báo đang chạy' : 'ESP32 báo đã dừng';
+    const toggle = $('conveyor-toggle');
+    if (toggle) {
+      toggle.disabled = !state.connected;
+      toggle.classList.toggle('on', state.conveyor === true);
+    }
+    const conveyorStatus = $('conveyor-status');
+    if (conveyorStatus) {
+      conveyorStatus.textContent = state.conveyor === null ? 'Chờ ESP32 gửi trạng thái' : running ? 'ESP32 báo đang chạy' : 'ESP32 báo đã dừng';
+    }
   }
 
   function renderWaste() {
@@ -512,10 +518,12 @@
 
   function syncSimBinCounts() {
     for (const key of ['paper', 'can', 'plastic', 'mixed']) {
-      const el = $(`sim-count-${key}`);
-      if (!el) continue;
       const live = state.bins[key]?.count ?? state.bins[key]?.so_luong;
-      el.textContent = live !== undefined ? Number(live) : '—';
+      const value = live !== undefined ? Number(live) : '—';
+      const el = $(`sim-count-${key}`);
+      if (el) el.textContent = value;
+      const el3d = $(`sim3d-count-${key}`);
+      if (el3d) el3d.textContent = value;
     }
   }
 
@@ -541,26 +549,29 @@
   function updateSimConveyorVisual() {
     const conv = $('sim-conveyor');
     const prox = $('sim-prox');
-    if (!conv) return;
     const running = state.connected && state.conveyor === true && !state.sim.pausedByCam;
-    conv.classList.toggle('paused', !running);
-    if (prox) {
-      const proxActive = state.connected && ((state.sensors.prox !== null && isActive(state.sensors.prox)) || state.sim.pausedByCam);
-      prox.classList.toggle('active', proxActive);
-    }
+    const proxActive = state.connected && ((state.sensors.prox !== null && isActive(state.sensors.prox)) || state.sim.pausedByCam);
+    if (conv) conv.classList.toggle('paused', !running);
+    if (prox) prox.classList.toggle('active', proxActive);
+    window.EcoSortTwin3D?.setConveyorRunning(running);
+    window.EcoSortTwin3D?.setProxActive(proxActive);
   }
 
   function setCameraScanning(scanning, label = null) {
     const cam = $('sim-camera');
     const badge = $('cam-detect-badge');
-    if (!cam || !badge) return;
-    cam.classList.toggle('scanning', scanning);
-    if (label) badge.textContent = label;
-    else if (!scanning) badge.textContent = 'Sẵn sàng quét';
+    if (cam) cam.classList.toggle('scanning', scanning);
+    if (badge) {
+      badge.classList.toggle('scanning', scanning);
+      if (label) badge.textContent = label;
+      else if (!scanning) badge.textContent = 'Sẵn sàng quét';
+    }
+    window.EcoSortTwin3D?.setCameraScanning(scanning);
   }
 
   function triggerServo(servoNum) {
     if (!servoNum) return;
+    window.EcoSortTwin3D?.triggerServo(servoNum);
     const el = $(`sim-servo-${servoNum}`);
     if (!el) return;
     el.classList.add('active');
@@ -569,6 +580,7 @@
   }
 
   function hitBin(key) {
+    window.EcoSortTwin3D?.hitBin(key);
     const bin = $(`sim-bin-${key}`);
     if (bin) {
       bin.classList.remove('hit');
@@ -581,8 +593,18 @@
 
   function spawnWaste(rawType, { fromCamera = false } = {}) {
     const layer = $('waste-layer');
-    if (!layer) return;
     const info = normalizeSimType(rawType);
+    if (fromCamera) {
+      setCameraScanning(true, `✓ ${info.label}`);
+      clearTimeout(state.sim.camTimer);
+      state.sim.camTimer = setTimeout(() => setCameraScanning(false), 900);
+      if (info.servo === 1) triggerServo(1);
+    }
+    window.EcoSortTwin3D?.spawnWaste(info, { fromCamera });
+    if (!layer || document.getElementById('sim-stage')?.classList.contains('has-3d')) {
+      updateSimConveyorVisual();
+      return;
+    }
     const el = document.createElement('div');
     el.className = 'waste-item';
     el.style.setProperty('--wcolor', info.color);
@@ -596,12 +618,6 @@
       y: 132,
       phase: info.servo === 1 ? 'dropping' : 'moving'
     };
-    if (fromCamera) {
-      setCameraScanning(true, `✓ ${info.label}`);
-      clearTimeout(state.sim.camTimer);
-      state.sim.camTimer = setTimeout(() => setCameraScanning(false), 900);
-      if (info.servo === 1) triggerServo(1);
-    }
     state.sim.items.push(item);
     updateSimConveyorVisual();
   }
@@ -668,7 +684,7 @@
     setInterval(() => { $('clock').textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false }); renderConnection(); }, 1000);
     $('mode-auto').addEventListener('click', () => sendCommand('START'));
     $('mode-manual').addEventListener('click', () => sendCommand('STOP'));
-    $('conveyor-toggle').addEventListener('click', () => sendCommand(state.conveyor ? 'STOP' : 'START'));
+    $('conveyor-toggle')?.addEventListener('click', () => sendCommand(state.conveyor ? 'STOP' : 'START'));
     $('camera-select-0').addEventListener('click', () => selectCamera(0));
     $('camera-select-1').addEventListener('click', () => selectCamera(1));
     $('clear-events').addEventListener('click', () => { state.events = []; $('event-list').innerHTML = '<tr><td colspan="4" class="empty-cell">Chưa có sự kiện MQTT.</td></tr>'; });
@@ -691,6 +707,13 @@
         return;
       }
       sendCommand(`SERVO:OPEN:${angle}`);
+    });
+    document.querySelectorAll('.view-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.view-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        window.EcoSortTwin3D?.setView(btn.dataset.view);
+      });
     });
     renderServoButtons(); renderServoControls(); renderSensors(); renderBins(); renderWaste(); renderControls(); renderCameraControls(); renderConnection(); initCameraStream(); initDialog(); initSimulation(); initMagicCards();
   }

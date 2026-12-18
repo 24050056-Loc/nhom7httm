@@ -3,10 +3,11 @@
 #include <PubSubClient.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_system.h>
 
 // ==================== 1. CẤU HÌNH WI-FI (BẮT BUỘC 2.4GHz) ====================
-const char *WIFI_SSID = "Redmi Note 12";
-const char *WIFI_PASSWORD = "88888888";
+const char *WIFI_SSID = "Wifi free";
+const char *WIFI_PASSWORD = "26072025";
 // ==================== 2. CẤU HÌNH MQTT ====================
 const char *MQTT_BROKER = "broker.emqx.io";
 const int MQTT_PORT = 1883;
@@ -52,19 +53,19 @@ int servoHomeAngle = 0; // Góc đóng/chờ dùng chung cho cả 3 servo
 int servoOpenAngle = 55; // Góc mở dùng chung cho cả 3 servo
 
 #define CAMERA_SETTLE_MS                                                       \
-  300UL // Đợi 0.3s sau khi dừng băng tải để vật đứng hẳn rồi mới chụp
+  100UL // Đợi 0.1s sau khi dừng băng tải để vật ổn định rồi chụp ngay
 #define CAMERA_TIMEOUT_MS                                                      \
-  6000UL // Quá 6 giây không có kết quả Camera -> tự coi là "khac" (Rổ 4)
+  3500UL // Quá 3.5 giây không có kết quả Camera -> tự coi là "khac" (Rổ 4)
 #define SERVO_SETTLE_MS                                                        \
-  300UL // Đợi 0.3s sau khi mở Servo rồi mới bật lại motor (tránh sụt áp)
+  250UL // Đợi 0.25s để Servo qua đỉnh dòng khởi động rồi mới đóng Relay motor
 #define BIN_GUARD_DELAY_MS                                                     \
-  250UL // Bỏ qua 0.25s nhiễu khi motor vừa khởi động lại
+  200UL // Bỏ qua 0.2s nhiễu khi motor vừa khởi động lại
 #define FULL_BIN_TIME_MS 10000UL // Bị che liên tục 10 giây -> Cảnh báo đầy rác
 
-#define PROX_DEBOUNCE_MS 80UL // Chống nhiễu Tiệm cận 1
-#define PROX_RELEASE_MS 350UL // Trống ổn định 350ms mới nhận vật tiếp theo
-#define BIN_DETECT_MS 30UL    // Chống nhiễu khi vật rơi qua cảm biến rổ
-#define BIN_RELEASE_MS 250UL  // Rổ trống ổn định 250ms mới reset trạng thái che
+#define PROX_DEBOUNCE_MS 25UL // Chống nhiễu nhanh Tiệm cận 1 (tránh bỏ sót vật nhanh)
+#define PROX_RELEASE_MS 120UL // Trống ổn định 120ms sẵn sàng nhận vật tiếp theo
+#define BIN_DETECT_MS 0UL     // Thấy vật rơi qua cảm biến rổ là đếm ngay lập tức (0ms)
+#define BIN_RELEASE_MS 150UL  // Rổ trống ổn định 150ms mới reset để tránh 1 vật đếm 2 lần
 
 // ==================== 5. BIẾN TRẠNG THÁI HỆ THỐNG ====================
 WiFiClient espClient;
@@ -86,8 +87,9 @@ bool triggerSent = false;
 String lastItemLabel = "none";
 bool servoManualMode = false;
 
-// Trạng thái 3 Servo (true = đang mở góc 75 độ chờ vật rơi vào rổ tương ứng)
+// Trạng thái 3 Servo (true = đang mở góc chờ vật rơi vào rổ tương ứng)
 bool servoWaitingBin[3] = {false, false, false};
+int currentServoAngle[3] = {-1, -1, -1};
 
 // Chống nhiễu Tiệm cận 1
 unsigned long proxActiveSince = 0;
@@ -137,10 +139,21 @@ void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   }
 }
 
+void setServoAngle(int idx, int angle) {
+  if (idx < 0 || idx >= 3)
+    return;
+  if (currentServoAngle[idx] == angle)
+    return;
+  servos[idx].write(angle);
+  currentServoAngle[idx] = angle;
+}
+
 void initWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.disconnect(true);
   WiFi.setSleep(false);
+  // Giảm nhẹ công suất phát TX (15 dBm thay vì 19.5 dBm mặc định) để tránh đỉnh dòng Wi-Fi gây sụt áp
+  WiFi.setTxPower(WIFI_POWER_15dBm);
   WiFi.onEvent(onWiFiEvent);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
@@ -159,14 +172,15 @@ void setRelays(bool run) {
   }
 }
 
-void updateConveyorState() {
+void updateConveyorState(bool publishImmediately = true) {
   bool shouldRun = !remoteStop && (sysState == SYS_RUNNING);
   if (shouldRun != conveyorRunning) {
     setRelays(shouldRun);
     if (shouldRun)
       conveyorResumedAt = millis();
     Serial.printf("[BANG TAI] %s\n", shouldRun ? "CHAY" : "DUNG");
-    publishData();
+    if (publishImmediately)
+      publishData();
   }
 }
 
@@ -181,7 +195,7 @@ void applyCameraResult(String label, unsigned long now) {
   if (label == "giay" || label == "paper" || label == "cuc giay") {
     lastItemLabel = "giay";
     if (!servoManualMode) {
-      servos[0].write(servoOpenAngle);
+      setServoAngle(0, servoOpenAngle);
       servoWaitingBin[0] = true;
     }
     Serial.printf(
@@ -191,7 +205,7 @@ void applyCameraResult(String label, unsigned long now) {
              label == "lon nuoc") {
     lastItemLabel = "lon";
     if (!servoManualMode) {
-      servos[1].write(servoOpenAngle);
+      setServoAngle(1, servoOpenAngle);
       servoWaitingBin[1] = true;
     }
     Serial.printf(
@@ -201,7 +215,7 @@ void applyCameraResult(String label, unsigned long now) {
              label == "nap chai nhua") {
     lastItemLabel = "nhua";
     if (!servoManualMode) {
-      servos[2].write(servoOpenAngle);
+      setServoAngle(2, servoOpenAngle);
       servoWaitingBin[2] = true;
     }
     Serial.printf(
@@ -249,8 +263,9 @@ void publishData() {
     lastPublishedSensorMask = sensorMask;
 }
 
-void publishSensorChanges() {
-  if (!mqttClient.connected())
+void publishSensorChanges(unsigned long now) {
+  static unsigned long lastSensorPub = 0;
+  if (!mqttClient.connected() || now - lastSensorPub < 60UL)
     return;
   uint8_t sensorMask = 0;
   if (digitalRead(PIN_PROX_1) == SENSOR_ACTIVE)
@@ -259,8 +274,10 @@ void publishSensorChanges() {
     if (digitalRead(BIN_PINS[i]) == SENSOR_ACTIVE)
       sensorMask |= (1U << (i + 1));
   }
-  if (sensorMask != lastPublishedSensorMask)
+  if (sensorMask != lastPublishedSensorMask) {
+    lastSensorPub = now;
     publishData();
+  }
 }
 
 void publishAlert() {
@@ -328,7 +345,10 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
         preferences.end();
         servoHomeAngle = requestedAngle;
         for (int i = 0; i < 3; ++i) {
-          servos[i].write(servoHomeAngle);
+          if (currentServoAngle[i] != servoHomeAngle) {
+            setServoAngle(i, servoHomeAngle);
+            delay(50); // Tránh 3 servo kéo dòng khởi động cùng lúc
+          }
           servoWaitingBin[i] = false;
         }
         Serial.printf("[SERVO] Dat goc dong chung: %d do.\n", servoHomeAngle);
@@ -366,7 +386,10 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
       if (msg == "SERVO:MODE:AUTO") {
         servoManualMode = false;
         for (int i = 0; i < 3; ++i) {
-          servos[i].write(servoHomeAngle);
+          if (currentServoAngle[i] != servoHomeAngle) {
+            setServoAngle(i, servoHomeAngle);
+            delay(50);
+          }
           servoWaitingBin[i] = false;
         }
         Serial.println("[SERVO] Chuyen sang che do TU DONG.");
@@ -390,12 +413,12 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
       }
       int servoIndex = servoNumber - 1;
       if (action == "OPEN") {
-        servos[servoIndex].write(servoOpenAngle);
+        setServoAngle(servoIndex, servoOpenAngle);
         servoWaitingBin[servoIndex] = true;
         Serial.printf("[SERVO] Mo Servo %d theo lenh HMI.\n", servoNumber);
         publishCommandAck(msg.c_str(), "Đã mở servo", true);
       } else if (action == "CLOSE") {
-        servos[servoIndex].write(servoHomeAngle);
+        setServoAngle(servoIndex, servoHomeAngle);
         servoWaitingBin[servoIndex] = false;
         Serial.printf("[SERVO] Dong Servo %d theo lenh HMI.\n", servoNumber);
         publishCommandAck(msg.c_str(), "Đã đóng servo", true);
@@ -527,9 +550,10 @@ void processCameraStation(unsigned long now) {
       sysState = SYS_WAIT_CAMERA;
       stateStartTime = now;
       triggerSent = false;
-      Serial.println("[TIEM CAN 1] Phat hien vat -> Dung bang tai, cho Camera "
-                     "nhan dien...");
-      updateConveyorState();
+      Serial.println("[TIEM CAN 1] Phat hien vat -> Dung bang tai, chuan bi "
+                     "chup Camera...");
+      // Dừng relay ngay lập tức, không chặn bởi gói MQTT /data trước khi gửi DETECT
+      updateConveyorState(false);
     }
     break;
 
@@ -585,7 +609,10 @@ void processBins(unsigned long now) {
     }
 
     bool binConfirmedActive =
-        (binActiveSince[b] != 0) && (now - binActiveSince[b] >= BIN_DETECT_MS);
+        (BIN_DETECT_MS == 0UL)
+            ? rawBin
+            : ((binActiveSince[b] != 0) &&
+               (now - binActiveSince[b] >= BIN_DETECT_MS));
     bool binConfirmedClear = (binInactiveSince[b] != 0) &&
                              (now - binInactiveSince[b] >= BIN_RELEASE_MS);
 
@@ -605,7 +632,7 @@ void processBins(unsigned long now) {
         if (!servoManualMode && b < 3 && servoWaitingBin[b] && sysState == SYS_RUNNING &&
             conveyorRunning &&
             (now - conveyorResumedAt >= BIN_GUARD_DELAY_MS)) {
-          servos[b].write(servoHomeAngle);
+          setServoAngle(b, servoHomeAngle);
           servoWaitingBin[b] = false;
           Serial.printf(
               "[RO %d] Vat da roi vao ro -> Servo %d quay ve %d do.\n", b + 1,
@@ -655,8 +682,10 @@ void handleSerialTest(unsigned long now) {
 void setup() {
   Serial.begin(115200);
   Serial.setTimeout(10); // Tranh block loop toi 1s neu Serial chi nhan duoc mot phan dong.
-  delay(300);
+  delay(200);
   Serial.println("\n=== HE THONG PHAN LOAI RAC BANG CAMERA + MQTT ===");
+  Serial.printf("[RESET] Ly do khoi dong: %d (1=PowerOn, 9=Brownout)\n",
+                (int)esp_reset_reason());
 
   Preferences preferences;
   preferences.begin("ecosort", true);
@@ -670,19 +699,19 @@ void setup() {
   Serial.printf("[SERVO] Goc dong mac dinh: %d do.\n", servoHomeAngle);
   Serial.printf("[SERVO] Goc mo mac dinh: %d do.\n", servoOpenAngle);
 
-  // 1. Bật Relay chạy băng tải ngay khi cấp nguồn (cầu H)
-  digitalWrite(PIN_RELAY_1, MOTOR_REVERSE ? RELAY_OFF : RELAY_ON);
-  digitalWrite(PIN_RELAY_2, MOTOR_REVERSE ? RELAY_ON : RELAY_OFF);
+  // 1. Giữ Relay TẮT lúc mới cấp nguồn để tránh sụt áp khi Servo & Wi-Fi khởi động
+  digitalWrite(PIN_RELAY_1, RELAY_OFF);
+  digitalWrite(PIN_RELAY_2, RELAY_OFF);
   pinMode(PIN_RELAY_1, OUTPUT);
   pinMode(PIN_RELAY_2, OUTPUT);
-  conveyorRunning = true;
+  conveyorRunning = false;
 
   // 2. Cấu hình Tiệm cận 1 & 4 cảm biến rổ
   pinMode(PIN_PROX_1, INPUT_PULLUP);
   for (int b = 0; b < 4; b++)
     pinMode(BIN_PINS[b], INPUT_PULLUP);
 
-  // 3. Cấu hình 3 Servo về góc chờ 0 độ
+  // 3. Cấu hình từng Servo về góc chờ (cách nhau 80ms để không kéo dòng cùng lúc)
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
   ESP32PWM::allocateTimer(2);
@@ -690,7 +719,8 @@ void setup() {
   for (int i = 0; i < 3; i++) {
     servos[i].setPeriodHertz(50);
     servos[i].attach(SERVO_PINS[i], 500, 2400);
-    servos[i].write(servoHomeAngle);
+    setServoAngle(i, servoHomeAngle);
+    delay(80);
   }
 
   // 4. Cấu hình MQTT, Backend HTTP task & Wi-Fi
@@ -701,11 +731,16 @@ void setup() {
   if (BACKEND_ENABLED) {
     backendQueue = xQueueCreate(16, sizeof(int));
     if (backendQueue != nullptr) {
-      xTaskCreatePinnedToCore(backendHttpTask, "BackendHTTP", 4096, nullptr, 1,
+      xTaskCreatePinnedToCore(backendHttpTask, "BackendHTTP", 6144, nullptr, 1,
                               nullptr, 0);
     }
   }
   initWiFi();
+  delay(150);
+
+  // 5. Bật Relay chạy băng tải sau khi Servo và Wi-Fi đã qua đỉnh dòng khởi động
+  setRelays(true);
+  conveyorResumedAt = millis();
 
   Serial.println("He thong san sang. Bang tai dang chay.");
 }
@@ -719,9 +754,8 @@ void loop() {
   processBins(now);
   handleSerialTest(now);
   maintainMQTT(now);
-  // Publish input transitions immediately instead of waiting for the 2 s
-  // telemetry refresh. Counting/debounce logic above remains independent.
-  publishSensorChanges();
+  // Publish input transitions immediately (throttled to 60ms) instead of waiting for the 2s refresh.
+  publishSensorChanges(now);
 
   // Refresh retained telemetry so the HMI can show sensor/conveyor state
   // even when no new item has been sorted recently.
@@ -730,4 +764,7 @@ void loop() {
     lastTelemetryPublish = now;
     publishData();
   }
+
+  // Nhường CPU 2ms mỗi vòng để giảm tiêu thụ điện & nhiệt trên ESP32 (vẫn đọc cảm biến ở 500Hz).
+  delay(2);
 }

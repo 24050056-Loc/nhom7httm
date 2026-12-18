@@ -5,7 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafafa">
   <title>EcoSort | HMI phân loại rác</title>
-  <link rel="stylesheet" href="/static/hmi.css?v=servo-open-angle-3">
+  <link rel="stylesheet" href="/static/hmi.css?v=hmi-3d-1">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
 </head>
 <body>
   <div class="magic-dot-bg" aria-hidden="true"></div>
@@ -61,6 +69,7 @@
           <article class="metric-card magic-card"><div class="metric-top"><span>CẢM BIẾN ĐANG KÍCH HOẠT</span><span class="metric-icon blue">⌁</span></div><div class="metric-value"><span id="active-sensors">0</span><small class="metric-denom">/ 5</small></div><div class="metric-foot"><span id="sensor-summary">Chưa nhận trạng thái cảm biến</span></div></article>
         </section>
 
+        <div class="live-panels">
         <section class="section-block sim-section" id="simulation">
           <div class="section-heading sim-heading">
             <div>
@@ -75,6 +84,24 @@
           <div class="sim-panel magic-card">
             <div class="border-beam" aria-hidden="true"></div>
             <div class="sim-stage" id="sim-stage">
+              <div class="sim-3d-canvas" id="sim-3d-canvas" aria-label="Mô hình 3D dây chuyền phân loại"></div>
+              <div class="sim-3d-hud">
+                <span class="cam-detect-badge" id="cam-detect-badge">Sẵn sàng quét</span>
+                <div class="sim-3d-views" role="group" aria-label="Góc nhìn 3D">
+                  <button type="button" class="view-btn active" data-view="iso">3D</button>
+                  <button type="button" class="view-btn" data-view="top">Trên cao</button>
+                  <button type="button" class="view-btn" data-view="front">Chính diện</button>
+                </div>
+              </div>
+              <div class="sim-3d-legend">
+                <span style="--lcolor:#0284c7"><i></i>Giấy <b id="sim3d-count-paper">0</b></span>
+                <span style="--lcolor:#d97706"><i></i>Lon <b id="sim3d-count-can">0</b></span>
+                <span style="--lcolor:#10b981"><i></i>Nhựa <b id="sim3d-count-plastic">0</b></span>
+                <span style="--lcolor:#9333ea"><i></i>Khác <b id="sim3d-count-mixed">0</b></span>
+                <small>Kéo để xoay · Cuộn để zoom</small>
+              </div>
+
+              <div class="sim-2d-fallback">
               <!-- Camera AI đặt ngay tại vị trí Servo đầu tiên (Tiệm cận 1) -->
               <div class="sim-camera" id="sim-camera">
                 <div class="cam-mount"></div>
@@ -84,7 +111,6 @@
                   <span class="cam-tag">AI CAM</span>
                 </div>
                 <div class="cam-beam"></div>
-                <div class="cam-detect-badge" id="cam-detect-badge">Sẵn sàng quét</div>
               </div>
 
               <!-- 3 Servo phân loại đặt dọc theo băng chuyền -->
@@ -162,6 +188,7 @@
                   </div>
                 </div>
               </div>
+              </div>
             </div>
           </div>
         </section>
@@ -175,21 +202,23 @@
             <div class="border-beam" aria-hidden="true"></div>
             <div class="camera-feed-frame">
               <img id="camera-feed" alt="Luồng camera trực tiếp có hiển thị ROI">
-              <div class="camera-feed-empty" id="camera-feed-empty">Chưa nhận được luồng video<br><small>Kiểm tra webcam_detect.py và cổng 8766 trên máy chạy camera</small></div>
+              <div class="camera-feed-empty" id="camera-feed-empty">Chưa nhận được luồng video<br><small>Kiểm tra webcam_detect.py (cổng 8766)</small></div>
             </div>
             <div class="camera-mqtt-controls">
               <div class="camera-mqtt-controls-heading">
-                <div><strong>Chọn camera qua MQTT</strong><small>Máy chạy webcam_detect.py phải đang kết nối cùng broker.</small></div>
+                <div class="camera-mqtt-info">
+                  <strong>Chọn camera</strong>
+                  <span class="camera-mqtt-status" id="camera-mqtt-status" role="status" aria-live="polite">Kết nối MQTT để chọn</span>
+                </div>
                 <div class="camera-mqtt-buttons" role="group" aria-label="Chọn camera">
                   <button type="button" class="camera-select-button" id="camera-select-0" disabled aria-pressed="false">Camera 0</button>
                   <button type="button" class="camera-select-button" id="camera-select-1" disabled aria-pressed="false">Camera 1</button>
                 </div>
               </div>
-              <div class="camera-mqtt-status" id="camera-mqtt-status" role="status" aria-live="polite">Kết nối MQTT để chọn camera.</div>
             </div>
-            <p>Di chuyển và lưu box ROI trong cửa sổ webcam trên máy tính; box và vùng đang được nhận diện sẽ hiển thị tại đây.</p>
           </div>
         </section>
+        </div>
 
         <section class="section-block bins-section">
           <div class="section-heading"><div><div class="eyebrow">TÌNH TRẠNG PHÂN LOẠI</div><h2>Trạng thái các ngăn</h2></div><div class="section-note"><span class="live-dot"></span> Cập nhật qua MQTT</div></div>
@@ -200,19 +229,20 @@
           <section class="panel sensors-panel magic-card" id="sensors">
             <div class="panel-heading"><div><div class="eyebrow">INPUT MONITOR</div><h2>Cảm biến & GPIO</h2></div><span class="count-chip">5 đầu vào</span></div>
             <div class="sensor-grid" id="sensor-grid"></div>
-            <div class="sensor-legend"><span><i class="legend-on"></i> Đang kích hoạt</span><span><i class="legend-off"></i> Bình thường</span><span><i class="legend-unknown"></i> Chưa có dữ liệu</span></div>
+            <div class="sensor-legend"><span><i class="legend-on"></i> Đang kích hoạt</span><span><i class="legend-off"></i> Bình thường</span><span><i class="legend-unknown"></i> Chưa nhận</span></div>
           </section>
 
           <section class="panel controls-panel magic-card" id="controls">
             <div class="panel-heading"><div><div class="eyebrow">ACTUATOR CONTROL</div><h2>Điều khiển cơ cấu</h2></div><span class="control-lock" id="control-lock">🔒 Chưa kết nối</span></div>
-            <div class="mode-row"><div><strong>Băng chuyền</strong><small>Gửi START hoặc STOP tới ESP32</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>▶ Chạy</button><button id="mode-manual" disabled>■ Dừng</button></div></div>
-            <div class="actuator-status"><div class="actuator-symbol">↗</div><div><strong>Băng chuyền</strong><small id="conveyor-status">Chưa rõ trạng thái</small></div><button class="toggle-button" id="conveyor-toggle" disabled aria-label="Điều khiển băng chuyền"><span></span></button></div>
-            <div class="servo-heading"><strong>Servo phân loại</strong><small>ESP32 tự kích hoạt theo camera; có thể điều khiển thủ công khi đã kết nối MQTT</small></div>
-            <div class="servo-mode-row"><span id="servo-mode-status">Chọn chế độ servo</span><div class="servo-mode-actions"><div class="segmented"><button id="servo-mode-auto" class="selected" type="button">◉ Tự động</button><button id="servo-mode-manual" type="button">✋ Thủ công</button></div></div></div>
-            <div class="servo-home-row"><label for="servo-home-angle">Góc đóng mặc định cho cả 3 servo (0–90°)</label><div><input id="servo-home-angle" type="number" min="0" max="90" step="1" value="0"><button id="servo-home-save" type="button">Lưu góc</button></div><small>ESP32 lưu góc này qua lần khởi động sau.</small></div>
-            <div class="servo-home-row"><label for="servo-open-angle">Góc mở mặc định cho cả 3 servo (0–90°)</label><div><input id="servo-open-angle" type="number" min="0" max="90" step="1" value="55"><button id="servo-open-save" type="button">Lưu góc</button></div><small>Giá trị mới dùng ở lần mở servo tiếp theo.</small><small id="servo-angle-status">Chưa đọc được cài đặt từ ESP32.</small></div>
+            <div class="mode-row"><div><strong>Băng chuyền</strong><small>Gửi START / STOP tới ESP32</small></div><div class="segmented"><button id="mode-auto" class="selected" disabled>▶ Chạy</button><button id="mode-manual" disabled>■ Dừng</button></div></div>
+            <div class="servo-heading"><strong>Servo phân loại</strong><small id="servo-mode-status">Chọn chế độ servo</small></div>
+            <div class="servo-mode-row"><span>Chế độ hoạt động</span><div class="servo-mode-actions"><div class="segmented"><button id="servo-mode-auto" class="selected" type="button">◉ Tự động</button><button id="servo-mode-manual" type="button">✋ Thủ công</button></div></div></div>
+            <div class="servo-angles-grid">
+              <div class="servo-home-row"><label for="servo-home-angle">Góc đóng (0–90°)</label><div><input id="servo-home-angle" type="number" min="0" max="90" step="1" value="0"><button id="servo-home-save" type="button">Lưu</button></div></div>
+              <div class="servo-home-row"><label for="servo-open-angle">Góc mở (0–90°)</label><div><input id="servo-open-angle" type="number" min="0" max="90" step="1" value="55"><button id="servo-open-save" type="button">Lưu</button></div></div>
+            </div>
+            <small class="servo-angle-note" id="servo-angle-status">Chưa đọc được cài đặt từ ESP32.</small>
             <div class="servo-list" id="servo-list"></div>
-            <div class="relay-warning"><span>!</span><div><strong>Hai relay điều khiển cầu H</strong><p>Firmware hiện gửi START/STOP qua MQTT. Đảm bảo đấu đúng relay 1 ở GPIO25 và relay 2 ở GPIO26 như trong sketch.</p></div></div>
           </section>
         </div>
 
@@ -240,6 +270,7 @@
   </dialog>
 
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-  <script src="/static/hmi.js?v=servo-open-angle-3"></script>
+  <script type="module" src="/static/twin3d.js?v=hmi-3d-1"></script>
+  <script src="/static/hmi.js?v=hmi-3d-1"></script>
 </body>
 </html>

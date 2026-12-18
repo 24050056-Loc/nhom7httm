@@ -112,6 +112,8 @@ Script tao dataset tai `yolo_all_classes_dataset`, giu class ID `0=can`, `1=cap`
 ```powershell
 python webcam_detect.py --device 0 --conf 0.75
 python webcam_detect.py --weights runs\detect\train-all-classes\weights\best.pt --device 0 --conf 0.75
+or
+python webcam_detect.py --camera 1 --device cpu --conf 0.5 --headless
 ```
 
 Cai `paho-mqtt` de nhan trigger va gui ket qua len `phanloairac/result`. Camera phat luong hinh lien tuc, nhung model chi chay sau `/trigger` tu ESP32 va gui mot ket qua cho moi trigger. Confidence tu 0.25 den 0.75 thi gui `khac`, tren 0.75 thi gui nhan model, duoi 0.25 thi tiep tuc tim vat trong toi da 5 giay. Box ROI mac dinh duoc ve san; keo box trong cua so camera de di chuyen, bam **LUU BOX** de luu vao `phan-loai-rac\roi_config.json`. Luong MJPEG hien ROI tren HMI duoc gioi han toi da 30 FPS tai `http://127.0.0.1:8766/stream` (FPS thuc te tuy thuoc vao toc do camera). Dung `--camera 1` de chon camera khac, `--device cpu` de chay CPU, `--mqtt-broker`, `--mqtt-port`, `--mqtt-root` de tuy chinh MQTT. Nhan `q` de thoat.

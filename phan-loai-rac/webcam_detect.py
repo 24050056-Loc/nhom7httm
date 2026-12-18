@@ -25,7 +25,8 @@ DEFAULT_MQTT_ROOT = "phanloairac"
 MIN_DETECTION_CONFIDENCE = 0.25
 DEFAULT_CONFIDENCE_THRESHOLD = 0.75
 MIN_INFERENCE_CONFIDENCE = 0.001
-CAMERA_TRIGGER_TIMEOUT = 5.0
+CAMERA_TRIGGER_TIMEOUT = 3.5
+MIXED_GRACE_SECONDS = 0.45
 STREAM_FPS = 30
 STREAM_UPDATE_INTERVAL = 1 / STREAM_FPS
 DEFAULT_ROI_BOUNDS = (0.24, 0.26, 0.83, 0.98)
@@ -134,6 +135,8 @@ def open_camera(cv2, camera_index):
         if not capture.isOpened():
             capture.release()
             continue
+        if hasattr(capture, "set") and hasattr(cv2, "CAP_PROP_BUFFERSIZE"):
+            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
         for _ in range(5):
             success, frame = capture.read()
@@ -446,6 +449,18 @@ def main():
         threading.Thread(target=stream_server.serve_forever, daemon=True).start()
         print(f"Luan camera cho HMI: http://{args.stream_host}:{args.stream_port}/stream")
         model = YOLO(str(weights))
+        # Warm up YOLO once at startup to eliminate 1-3s lag on the first DETECT trigger.
+        try:
+            import numpy as np
+            model.predict(
+                source=np.zeros((256, 256, 3), dtype=np.uint8),
+                imgsz=args.imgsz,
+                device=args.device,
+                max_det=1,
+                verbose=False,
+            )
+        except Exception:
+            pass
         client.connect_async(args.broker, args.port, keepalive=30)
         client.loop_start()
         mqtt_started = True
@@ -458,6 +473,8 @@ def main():
         camera_status(client, args.topic_root, selected_camera, True, "waiting_for_trigger")
         last_stream_update = 0
         detection_deadline = None
+        detection_started_at = None
+        pending_mixed_result = None
         window_name = "YOLOv8 - nhan dien camera"
         gui_enabled = not args.headless
         if gui_enabled:
@@ -474,7 +491,13 @@ def main():
                 except queue.Empty:
                     break
                 if is_detection_trigger(topic, payload):
-                    detection_deadline = time.monotonic() + CAMERA_TRIGGER_TIMEOUT
+                    detection_started_at = time.monotonic()
+                    detection_deadline = detection_started_at + CAMERA_TRIGGER_TIMEOUT
+                    pending_mixed_result = None
+                    # Drop buffered pre-stop frames so inference runs on a fresh frame.
+                    if hasattr(capture, "grab"):
+                        for _ in range(2):
+                            capture.grab()
                     print(
                         f"[CAMERA] Nhan DETECT; bat dau nhan dien trong "
                         f"{CAMERA_TRIGGER_TIMEOUT:g}s."
@@ -531,12 +554,22 @@ def main():
                 )[0]
                 label, confidence = classify_detection(result, args.conf)
                 now = time.monotonic()
+                if label == "khac":
+                    pending_mixed_result = (result, confidence)
+                    if detection_started_at is not None and (now - detection_started_at) < MIXED_GRACE_SECONDS:
+                        label = None
                 if now >= detection_deadline:
-                    print("[CAMERA] Het thoi gian cho ket qua; ESP32 se tu xu ly timeout.")
-                    detection_deadline = None
-                    camera_status(client, args.topic_root, selected_camera, True, "waiting_for_trigger")
-                    label = None
-                elif label is not None:
+                    if label is None and pending_mixed_result is not None:
+                        label = "khac"
+                        result, confidence = pending_mixed_result
+                    else:
+                        print("[CAMERA] Het thoi gian cho ket qua; ESP32 se tu xu ly timeout.")
+                        detection_deadline = None
+                        detection_started_at = None
+                        pending_mixed_result = None
+                        camera_status(client, args.topic_root, selected_camera, True, "waiting_for_trigger")
+                        label = None
+                if label is not None:
                     publish_info = client.publish(
                         f"{args.topic_root.rstrip('/')}/result",
                         label,
@@ -554,6 +587,8 @@ def main():
                             + (f" ({confidence:.2f})" if confidence is not None else "")
                         )
                         detection_deadline = None
+                        detection_started_at = None
+                        pending_mixed_result = None
                         camera_status(
                             client,
                             args.topic_root,
