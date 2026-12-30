@@ -55,6 +55,8 @@ const normalizeBin = (name, item) => {
   return { key, count: Number.isFinite(count) ? count : 0, capacity: Number.isFinite(capacity) ? capacity : 40, percent: Math.max(0, Math.min(100, percent)), state: String(state) };
 };
 
+const mqttBool = (value) => value === true || value === 1 || String(value).toLowerCase() === 'true';
+
 function Label({ children, color = C.muted, style }) {
   return <Text style={[styles.label, { color }, style]}>{children}</Text>;
 }
@@ -99,8 +101,18 @@ export default function App() {
   const [lastEvent, setLastEvent] = useState(null);
   const [search, setSearch] = useState('');
   const notifiedLevelsRef = useRef({});
+  const [lastEspDataAt, setLastEspDataAt] = useState(null);
 
   useEffect(() => () => client?.close(), [client]);
+
+  useEffect(() => {
+    if (mqttState !== 'online' || lastEspDataAt) return;
+    const timeout = setTimeout(() => {
+      console.log('[EcoSort][APP] No phanloairac/data received from ESP32 after 10 seconds');
+      setMqttMessage('Đã MQTT online nhưng chưa nhận dữ liệu /data từ ESP32');
+    }, 10000);
+    return () => clearTimeout(timeout);
+  }, [mqttState, lastEspDataAt]);
 
   useEffect(() => {
     Notifications.setNotificationHandler({
@@ -124,11 +136,11 @@ export default function App() {
     })();
   }, []);
 
-  const demo = !telemetry;
+  const demo = mqttState !== 'online' && !telemetry;
   const todayLabel = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).toUpperCase();
   const bins = useMemo(() => {
     if (demo) return SAMPLE_BINS;
-    const incoming = telemetry.bins ?? telemetry;
+    const incoming = telemetry?.bins ?? telemetry ?? {};
     const realBins = {};
     Object.entries(incoming || {}).forEach(([name, value]) => {
       const bin = normalizeBin(name, value);
@@ -198,6 +210,11 @@ export default function App() {
   function disconnect() {
     client?.close();
     setClient(null);
+    setTelemetry(null);
+    setAlertStatus(null);
+    setLastEvent(null);
+    setLastEspDataAt(null);
+    notifiedLevelsRef.current = {};
     setMqttState('offline');
     setMqttMessage('Đã ngắt kết nối MQTT');
   }
@@ -205,60 +222,102 @@ export default function App() {
   function connect() {
     try {
       client?.close();
+      setTelemetry(null);
+      setAlertStatus(null);
+      setLastEvent(null);
+      setLastEspDataAt(null);
+      notifiedLevelsRef.current = {};
+      console.log('[EcoSort][APP] Connecting', {
+        brokerUrl: brokerUrl.trim(),
+        topicRoot: topicRoot.trim(),
+        usernameConfigured: Boolean(username.trim()),
+      });
       const next = new MqttWebSocketClient({
         url: brokerUrl.trim(), clientId: `ecosort-mobile-${Math.random().toString(16).slice(2, 8)}`,
         username: username.trim(), password, topicRoot: topicRoot.trim(),
-        onStatus: (status, message) => { setMqttState(status); setMqttMessage(message); },
+        onStatus: (status, message) => {
+          console.log('[EcoSort][APP] MQTT status', status, message);
+          if (status === 'offline' || status === 'error') {
+            setTelemetry(null);
+            setAlertStatus(null);
+            setLastEvent(null);
+            setLastEspDataAt(null);
+            notifiedLevelsRef.current = {};
+          }
+          setMqttState(status);
+          setMqttMessage(message);
+        },
         onMessage: (topic, raw) => {
-          if (topic.endsWith('/result')) { setLastEvent({ type: raw.trim() }); return; }
-          if (topic.endsWith('/trigger')) { setMqttMessage(`ESP32 yêu cầu camera: ${raw.trim()}`); return; }
+          console.log('[EcoSort][APP] MQTT message', topic, raw);
+          if (topic.endsWith('/result')) { setLastEvent({ type: raw.trim() }); console.log('[EcoSort][APP] Received result', raw.trim()); return; }
+          if (topic.endsWith('/trigger')) { setMqttMessage(`ESP32 yêu cầu camera: ${raw.trim()}`); console.log('[EcoSort][APP] Received trigger', raw.trim()); return; }
           try {
             const data = JSON.parse(raw);
             if (topic.endsWith('/data')) {
+              console.log('[EcoSort][APP] Parsed /data', JSON.stringify({
+                ro1: data.ro1_giay,
+                ro2: data.ro2_lon,
+                ro3: data.ro3_nhua,
+                ro4: data.ro4_khac,
+                conveyor: data.conveyor,
+                systemState: data.system_state,
+              }));
+              setLastEspDataAt(Date.now());
               const bins = {
                 ro1_giay: {
                   count: Number(data.ro1_giay ?? 0),
                   capacity: Number(data.ro1_capacity ?? 50),
                   percent: Number(data.ro1_percent ?? 0),
-                  full: Boolean(data.ro1_full),
-                  nearFull: Boolean(data.ro1_near_full),
+                  full: mqttBool(data.ro1_full),
+                  nearFull: mqttBool(data.ro1_near_full),
                   sensor: Number(data.ro1_sensor ?? 0),
                 },
                 ro2_lon: {
                   count: Number(data.ro2_lon ?? 0),
                   capacity: Number(data.ro2_capacity ?? 50),
                   percent: Number(data.ro2_percent ?? 0),
-                  full: Boolean(data.ro2_full),
-                  nearFull: Boolean(data.ro2_near_full),
+                  full: mqttBool(data.ro2_full),
+                  nearFull: mqttBool(data.ro2_near_full),
                   sensor: Number(data.ro2_sensor ?? 0),
                 },
                 ro3_nhua: {
                   count: Number(data.ro3_nhua ?? 0),
                   capacity: Number(data.ro3_capacity ?? 50),
                   percent: Number(data.ro3_percent ?? 0),
-                  full: Boolean(data.ro3_full),
-                  nearFull: Boolean(data.ro3_near_full),
+                  full: mqttBool(data.ro3_full),
+                  nearFull: mqttBool(data.ro3_near_full),
                   sensor: Number(data.ro3_sensor ?? 0),
                 },
                 ro4_khac: {
                   count: Number(data.ro4_khac ?? 0),
                   capacity: Number(data.ro4_capacity ?? 50),
                   percent: Number(data.ro4_percent ?? 0),
-                  full: Boolean(data.ro4_full),
-                  nearFull: Boolean(data.ro4_near_full),
+                  full: mqttBool(data.ro4_full),
+                  nearFull: mqttBool(data.ro4_near_full),
                   sensor: Number(data.ro4_sensor ?? 0),
                 },
               };
               setTelemetry({ ...data, bins });
               if (data.last_item) setLastEvent({ type: data.last_item });
             } else if (topic.endsWith('/alert')) {
+              console.log('[EcoSort][APP] Parsed /alert', JSON.stringify(data));
               setAlertStatus(data);
             } else if (topic.endsWith('/status') || topic.endsWith('/telemetry')) {
               setTelemetry(data);
               if (data.lastWaste || data.detection) setLastEvent(data.lastWaste ?? data.detection);
             } else if (topic.endsWith('/bins')) setTelemetry((old) => ({ ...(old || {}), bins: data.bins ?? data }));
             else if (topic.endsWith('/event')) setLastEvent(data);
-          } catch { /* Ignore malformed demo telemetry. */ }
+            else if (topic.endsWith('/camera')) {
+              setLastEvent({
+                type: data.recognition === 'detecting' ? 'Đang nhận diện' : 'Camera sẵn sàng',
+                camera: data.camera,
+              });
+              console.log('[EcoSort][APP] Camera status', data);
+            }
+            else console.log('[EcoSort][APP] JSON topic not handled', topic);
+          } catch (error) {
+            console.log('[EcoSort][APP] JSON parse failed', topic, error?.message ?? error);
+          }
         },
       });
       setClient(next);
