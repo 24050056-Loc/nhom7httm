@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { MqttWebSocketClient } from './src/mqttClient';
 
 const C = {
@@ -43,7 +44,11 @@ const normalizeBin = (name, item) => {
   const capacity = Number(item.capacity ?? item.suc_chua ?? 40);
   const percent = Number(item.percent ?? item.phan_tram_day ?? (Number.isFinite(count) ? count / Math.max(1, capacity) * 100 : 0));
   let state = item.status ?? item.trang_thai;
-  if (!state) state = percent >= 100 ? 'Đầy' : percent >= 80 ? 'Sắp đầy' : 'Bình thường';
+  const full = Boolean(item.full ?? item.day);
+  const nearFull = Boolean(item.nearFull ?? item.sap_day);
+  if (full) state = 'Đầy';
+  else if (nearFull) state = 'Sắp đầy';
+  else if (!state) state = 'Bình thường';
   if (['normal', 'ok', 'binh_thuong'].includes(String(state).toLowerCase())) state = 'Bình thường';
   if (['warning', 'nearly_full', 'sap_day'].includes(String(state).toLowerCase())) state = 'Sắp đầy';
   if (['full', 'day'].includes(String(state).toLowerCase())) state = 'Đầy';
@@ -93,8 +98,31 @@ export default function App() {
   const [alertStatus, setAlertStatus] = useState(null);
   const [lastEvent, setLastEvent] = useState(null);
   const [search, setSearch] = useState('');
+  const notifiedLevelsRef = useRef({});
 
   useEffect(() => () => client?.close(), [client]);
+
+  useEffect(() => {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    });
+
+    (async () => {
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      let finalStatus = existingStatus;
+      if (existingStatus !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+      if (finalStatus !== 'granted') {
+        setMqttMessage('Chưa cấp quyền thông báo trên điện thoại');
+      }
+    })();
+  }, []);
 
   const demo = !telemetry;
   const todayLabel = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).toUpperCase();
@@ -107,9 +135,12 @@ export default function App() {
       if (bin) realBins[bin.key] = bin;
     });
     const fullFlag = { paper: 'ro1_full', can: 'ro2_full', plastic: 'ro3_full', mixed: 'ro4_full' };
+    const nearFullFlag = { paper: 'ro1_near_full', can: 'ro2_near_full', plastic: 'ro3_near_full', mixed: 'ro4_near_full' };
     return SAMPLE_BINS.map((sample) => {
       const bin = realBins[sample.key] ? { ...sample, ...realBins[sample.key] } : { ...sample, count: 0, percent: 0, state: 'Chưa nhận' };
-      return alertStatus?.[fullFlag[sample.key]] ? { ...bin, state: 'Đầy', percent: 100 } : bin;
+      if (alertStatus?.[fullFlag[sample.key]]) return { ...bin, state: 'Đầy', percent: 100 };
+      if (alertStatus?.[nearFullFlag[sample.key]]) return { ...bin, state: 'Sắp đầy' };
+      return bin;
     });
   }, [demo, telemetry, alertStatus]);
 
@@ -118,6 +149,50 @@ export default function App() {
     if (live.length) return live.map((bin) => ({ title: `${bin.title} ${bin.state.toLowerCase()}`, detail: `Mức chứa hiện tại ${Math.round(bin.percent ?? bin.count / bin.capacity * 100)}%.`, time: 'Vừa cập nhật', color: /đầy|lỗi/i.test(bin.state) ? C.red : C.amber }));
     if (demo) return [{ title: 'Ngăn giấy sắp đầy', detail: 'Đây là thông báo minh họa trong bản xem trước.', time: 'Dữ liệu mẫu', color: C.amber }];
     return [{ title: 'Chưa có cảnh báo', detail: 'Các ngăn đang ở trạng thái bình thường.', time: 'Vừa cập nhật', color: C.green }];
+  }, [bins, demo]);
+
+  useEffect(() => {
+    if (demo) return;
+
+    bins.forEach((bin) => {
+      const percent = bin.percent ?? (bin.count / bin.capacity) * 100;
+      const isFull = bin.state === 'Đầy';
+      const isNearFull = bin.state === 'Sắp đầy';
+      const notified = notifiedLevelsRef.current[bin.key] ?? {};
+
+      if (isNearFull && !notified.nearFull) {
+        Notifications.scheduleNotificationAsync({
+          content: {
+            title: `${bin.title} sắp đầy`,
+            body: `Ngăn ${bin.title} đang đạt ${Math.round(percent)}%. Hãy chuẩn bị dọn rác.`,
+            sound: 'default',
+            color: C.amber,
+          },
+          trigger: null,
+        }).catch(() => {});
+        notified.nearFull = true;
+      }
+
+      if (isFull && !notified.full) {
+        Notifications.scheduleNotificationAsync({
+          content: {
+            title: `${bin.title} đã đầy`,
+            body: `Ngăn ${bin.title} cần được dọn ngay.`,
+            sound: 'default',
+            color: C.red,
+          },
+          trigger: null,
+        }).catch(() => {});
+        notified.full = true;
+      }
+
+      if (!isNearFull && !isFull) {
+        notifiedLevelsRef.current[bin.key] = {};
+        return;
+      }
+
+      notifiedLevelsRef.current[bin.key] = notified;
+    });
   }, [bins, demo]);
 
   function disconnect() {
@@ -141,10 +216,38 @@ export default function App() {
             const data = JSON.parse(raw);
             if (topic.endsWith('/data')) {
               const bins = {
-                ro1_giay: { count: Number(data.ro1_giay ?? 0), capacity: 50 },
-                ro2_lon: { count: Number(data.ro2_lon ?? 0), capacity: 50 },
-                ro3_nhua: { count: Number(data.ro3_nhua ?? 0), capacity: 50 },
-                ro4_khac: { count: Number(data.ro4_khac ?? 0), capacity: 50 },
+                ro1_giay: {
+                  count: Number(data.ro1_giay ?? 0),
+                  capacity: Number(data.ro1_capacity ?? 50),
+                  percent: Number(data.ro1_percent ?? 0),
+                  full: Boolean(data.ro1_full),
+                  nearFull: Boolean(data.ro1_near_full),
+                  sensor: Number(data.ro1_sensor ?? 0),
+                },
+                ro2_lon: {
+                  count: Number(data.ro2_lon ?? 0),
+                  capacity: Number(data.ro2_capacity ?? 50),
+                  percent: Number(data.ro2_percent ?? 0),
+                  full: Boolean(data.ro2_full),
+                  nearFull: Boolean(data.ro2_near_full),
+                  sensor: Number(data.ro2_sensor ?? 0),
+                },
+                ro3_nhua: {
+                  count: Number(data.ro3_nhua ?? 0),
+                  capacity: Number(data.ro3_capacity ?? 50),
+                  percent: Number(data.ro3_percent ?? 0),
+                  full: Boolean(data.ro3_full),
+                  nearFull: Boolean(data.ro3_near_full),
+                  sensor: Number(data.ro3_sensor ?? 0),
+                },
+                ro4_khac: {
+                  count: Number(data.ro4_khac ?? 0),
+                  capacity: Number(data.ro4_capacity ?? 50),
+                  percent: Number(data.ro4_percent ?? 0),
+                  full: Boolean(data.ro4_full),
+                  nearFull: Boolean(data.ro4_near_full),
+                  sensor: Number(data.ro4_sensor ?? 0),
+                },
               };
               setTelemetry({ ...data, bins });
               if (data.last_item) setLastEvent({ type: data.last_item });

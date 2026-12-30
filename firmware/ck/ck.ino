@@ -67,6 +67,9 @@ int servoOpenAngle = 55; // Góc mở dùng chung cho cả 3 servo
 #define BIN_DETECT_MS 0UL     // Thấy vật rơi qua cảm biến rổ là đếm ngay lập tức (0ms)
 #define BIN_RELEASE_MS 150UL  // Rổ trống ổn định 150ms mới reset để tránh 1 vật đếm 2 lần
 
+const unsigned long BIN_CAPACITY[4] = {50, 50, 50, 50};
+const unsigned long BIN_NEAR_FULL_COUNT[4] = {40, 40, 40, 40};
+
 // ==================== 5. BIẾN TRẠNG THÁI HỆ THỐNG ====================
 WiFiClient espClient;
 PubSubClient mqttClient(espClient);
@@ -246,13 +249,31 @@ void publishData() {
   const char *stateName = (sysState == SYS_RUNNING)       ? "RUNNING"
                           : (sysState == SYS_WAIT_CAMERA) ? "WAIT_CAMERA"
                                                           : "SERVO_SETTLE";
-  char payload[400];
+  char payload[700];
+  unsigned long roPercent[4];
+  for (int i = 0; i < 4; ++i) {
+    roPercent[i] = binCount[i] * 100UL / BIN_CAPACITY[i];
+    if (roPercent[i] > 100UL)
+      roPercent[i] = 100UL;
+  }
   snprintf(payload, sizeof(payload),
            "{\"device\":\"esp32-rac-camera\",\"ro1_giay\":%lu,\"ro2_lon\":%lu,"
-           "\"ro3_nhua\":%lu,\"ro4_khac\":%lu,\"conveyor\":\"%s\",\"system_"
-           "state\":\"%s\",\"last_item\":\"%s\",\"prox_1\":%d,\"ro1_sensor\":%"
-           "d,\"ro2_sensor\":%d,\"ro3_sensor\":%d,\"ro4_sensor\":%d}",
+           "\"ro3_nhua\":%lu,\"ro4_khac\":%lu,"
+           "\"ro1_capacity\":%lu,\"ro2_capacity\":%lu,\"ro3_capacity\":%lu,\"ro4_capacity\":%lu,"
+           "\"ro1_percent\":%lu,\"ro2_percent\":%lu,\"ro3_percent\":%lu,\"ro4_percent\":%lu,"
+           "\"ro1_full\":%s,\"ro2_full\":%s,\"ro3_full\":%s,\"ro4_full\":%s,"
+           "\"ro1_near_full\":%s,\"ro2_near_full\":%s,\"ro3_near_full\":%s,\"ro4_near_full\":%s,"
+           "\"conveyor\":\"%s\",\"system_state\":\"%s\",\"last_item\":\"%s\",\"prox_1\":%d,"
+           "\"ro1_sensor\":%d,\"ro2_sensor\":%d,\"ro3_sensor\":%d,\"ro4_sensor\":%d}",
            binCount[0], binCount[1], binCount[2], binCount[3],
+           BIN_CAPACITY[0], BIN_CAPACITY[1], BIN_CAPACITY[2], BIN_CAPACITY[3],
+           roPercent[0], roPercent[1], roPercent[2], roPercent[3],
+           binFull[0] ? "true" : "false", binFull[1] ? "true" : "false",
+           binFull[2] ? "true" : "false", binFull[3] ? "true" : "false",
+           (!binFull[0] && binCount[0] >= BIN_NEAR_FULL_COUNT[0]) ? "true" : "false",
+           (!binFull[1] && binCount[1] >= BIN_NEAR_FULL_COUNT[1]) ? "true" : "false",
+           (!binFull[2] && binCount[2] >= BIN_NEAR_FULL_COUNT[2]) ? "true" : "false",
+           (!binFull[3] && binCount[3] >= BIN_NEAR_FULL_COUNT[3]) ? "true" : "false",
            conveyorRunning ? "ON" : "OFF", stateName, lastItemLabel.c_str(),
            (sensorMask & 1U) ? 1 : 0,
            (sensorMask & (1U << 1)) ? 1 : 0,
@@ -283,11 +304,17 @@ void publishSensorChanges(unsigned long now) {
 void publishAlert() {
   if (!mqttClient.connected())
     return;
-  char payload[160];
+  char payload[400];
   snprintf(payload, sizeof(payload),
-           "{\"ro1_full\":%s,\"ro2_full\":%s,\"ro3_full\":%s,\"ro4_full\":%s}",
+           "{\"ro1_full\":%s,\"ro2_full\":%s,\"ro3_full\":%s,\"ro4_full\":%s,"
+           "\"ro1_near_full\":%s,\"ro2_near_full\":%s,\"ro3_near_full\":%s,"
+           "\"ro4_near_full\":%s}",
            binFull[0] ? "true" : "false", binFull[1] ? "true" : "false",
-           binFull[2] ? "true" : "false", binFull[3] ? "true" : "false");
+           binFull[2] ? "true" : "false", binFull[3] ? "true" : "false",
+           (!binFull[0] && binCount[0] >= BIN_NEAR_FULL_COUNT[0]) ? "true" : "false",
+           (!binFull[1] && binCount[1] >= BIN_NEAR_FULL_COUNT[1]) ? "true" : "false",
+           (!binFull[2] && binCount[2] >= BIN_NEAR_FULL_COUNT[2]) ? "true" : "false",
+           (!binFull[3] && binCount[3] >= BIN_NEAR_FULL_COUNT[3]) ? "true" : "false");
   mqttClient.publish(TOPIC_ALERT, payload, true);
 }
 
@@ -623,6 +650,8 @@ void processBins(unsigned long now) {
         binBlockStart[b] = now;
         binCount[b]++;
         dataChanged = true;
+        if (!binFull[b] && binCount[b] == BIN_NEAR_FULL_COUNT[b])
+          alertChanged = true;
         enqueueBackendDrop(b);
         Serial.printf("[RO %d] Tong so rac: %lu\n", b + 1, binCount[b]);
 
