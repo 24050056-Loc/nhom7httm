@@ -13,6 +13,12 @@
     },
     "android": {
       "package": "vn.nhom7.ecosort"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "e0317ed5-aaf6-40f4-8fa7-aee93516f49a"
+      }
+    },
+    "owner": "tnmt"
   }
 }
