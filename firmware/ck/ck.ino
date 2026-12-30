@@ -755,7 +755,7 @@ void setup() {
   // 4. Cấu hình MQTT, Backend HTTP task & Wi-Fi
   mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
   mqttClient.setCallback(mqttCallback);
-  mqttClient.setBufferSize(512);
+  mqttClient.setBufferSize(1024);
   mqttClient.setSocketTimeout(2);
   if (BACKEND_ENABLED) {
     backendQueue = xQueueCreate(16, sizeof(int));
